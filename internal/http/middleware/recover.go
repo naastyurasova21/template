@@ -14,13 +14,12 @@ func Recover(logger *slog.Logger) func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			defer func() {
 				if p := recover(); p != nil {
-					logger.Error("panic recovered",
+					logger.ErrorContext(r.Context(), "panic recovered",
 						"panic", p,
 						"stack", string(debug.Stack()),
 						"method", r.Method,
 						"path", r.URL.Path,
 					)
-
 					detail := "Internal error"
 					problem := api.Problem{
 						Type:   "https://tripgo.example/problems/internal-error",

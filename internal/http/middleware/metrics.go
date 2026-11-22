@@ -34,26 +34,44 @@ func Metrics() func(next http.Handler) http.Handler {
 			activeAttrs := []attribute.KeyValue{
 				attribute.String("http.request.method", r.Method),
 			}
-			activeRequests.Add(r.Context(), 1, metric.WithAttributes(activeAttrs...))
+
+			activeRequests.Add(
+				r.Context(),
+				1,
+				metric.WithAttributes(activeAttrs...),
+			)
 
 			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+
+			defer func() {
+				activeRequests.Add(
+					r.Context(),
+					-1,
+					metric.WithAttributes(activeAttrs...),
+				)
+
+				route := chi.RouteContext(r.Context()).RoutePattern()
+				if route == "" {
+					route = "unknown"
+				}
+
+				histAttrs := []attribute.KeyValue{
+					attribute.String("http.request.method", r.Method),
+					attribute.String("http.route", route),
+					attribute.String(
+						"http.response.status_code",
+						strconv.Itoa(ww.Status()),
+					),
+				}
+
+				durationHist.Record(
+					r.Context(),
+					time.Since(start).Seconds(),
+					metric.WithAttributes(histAttrs...),
+				)
+			}()
+
 			next.ServeHTTP(ww, r)
-
-			activeRequests.Add(r.Context(), -1, metric.WithAttributes(activeAttrs...))
-
-			route := chi.RouteContext(r.Context()).RoutePattern()
-			if route == "" {
-				route = "unknown"
-			}
-
-			statusCode := strconv.Itoa(ww.Status())
-			histAttrs := []attribute.KeyValue{
-				attribute.String("http.request.method", r.Method),
-				attribute.String("http.route", route),
-				attribute.String("http.response.status_code", statusCode),
-			}
-
-			durationHist.Record(r.Context(), time.Since(start).Seconds(), metric.WithAttributes(histAttrs...))
 		})
 	}
 }

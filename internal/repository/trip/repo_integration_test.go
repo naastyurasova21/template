@@ -4,24 +4,28 @@ package trip_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
 
 	"github.com/naastyurasova21/template/internal/config"
 	"github.com/naastyurasova21/template/internal/db"
 	domaintrip "github.com/naastyurasova21/template/internal/domain/trip"
+	"github.com/naastyurasova21/template/internal/infra/postgres/transaction"
 	"github.com/naastyurasova21/template/internal/model"
 	repotrip "github.com/naastyurasova21/template/internal/repository/trip"
 )
 
 func setupDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	err := godotenv.Load("../../../.env")
-	if err != nil {
+
+	if err := godotenv.Load("../../../.env"); err != nil {
 		t.Logf("warning: could not load .env: %v", err)
 	}
 
@@ -35,19 +39,26 @@ func setupDB(t *testing.T) *pgxpool.Pool {
 		t.Fatalf("connect to db: %v", err)
 	}
 
-	_, err = pool.Exec(context.Background(), "TRUNCATE trips, trip_status_history CASCADE")
-	if err != nil {
-		t.Fatalf("truncate tables: %v", err)
-	}
-
+	t.Cleanup(pool.Close)
 	return pool
+}
+
+func cleanupTrip(t *testing.T, pool *pgxpool.Pool, id uuid.UUID) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		if _, err := pool.Exec(ctx, "DELETE FROM trips WHERE id = $1", id); err != nil {
+			t.Errorf("cleanup trip %s: %v", id, err)
+		}
+	})
 }
 
 func TestRepo_SaveAndGet(t *testing.T) {
 	pool := setupDB(t)
-	defer pool.Close()
-
 	repo := repotrip.New(pool, 3*time.Second)
+	txManager := transaction.New(pool)
 	ctx := context.Background()
 
 	now := time.Now().UTC()
@@ -65,6 +76,7 @@ func TestRepo_SaveAndGet(t *testing.T) {
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
+	cleanupTrip(t, pool, m.ID)
 
 	saved, err := repo.Save(ctx, m)
 	if err != nil {
@@ -82,29 +94,61 @@ func TestRepo_SaveAndGet(t *testing.T) {
 		t.Errorf("status = %q, want %q", fetched.Status, domaintrip.StatusActive)
 	}
 
-	finished, err := repo.Finish(ctx, m.ID)
-	if err != nil {
-		t.Fatalf("Finish: %v", err)
+	finishedAt := time.Now().UTC()
+	domainTrip := &domaintrip.Trip{
+		ID:         fetched.ID,
+		Status:     domaintrip.Status(fetched.Status),
+		StartedAt:  fetched.StartedAt,
+		FinishedAt: fetched.FinishedAt,
 	}
+	if err := domainTrip.Finish(finishedAt); err != nil {
+		t.Fatalf("domain Finish: %v", err)
+	}
+
+	updated := *fetched
+	updated.Status = string(domainTrip.Status)
+	updated.FinishedAt = domainTrip.FinishedAt
+	updated.UpdatedAt = finishedAt
+
+	var finished *model.Trip
+	if err := txManager.Do(ctx, func(txCtx context.Context) error {
+		var updateErr error
+		finished, updateErr = repo.Update(txCtx, updated)
+		return updateErr
+	}); err != nil {
+		t.Fatalf("transactional Update: %v", err)
+	}
+
 	if finished.Status != string(domaintrip.StatusCompleted) {
 		t.Errorf("status = %q, want %q", finished.Status, domaintrip.StatusCompleted)
+	}
+	if finished.FinishedAt == nil {
+		t.Fatal("finished_at must not be nil")
+	}
+
+	var historyCount int
+	if err := pool.QueryRow(ctx,
+		"SELECT COUNT(*) FROM trip_status_history WHERE trip_id = $1",
+		m.ID,
+	).Scan(&historyCount); err != nil {
+		t.Fatalf("count history: %v", err)
+	}
+	if historyCount != 2 {
+		t.Errorf("history count = %d, want 2 (created and completed)", historyCount)
 	}
 }
 
 func TestRepo_TransactionRollback(t *testing.T) {
 	pool := setupDB(t)
-	defer pool.Close()
-
 	repo := repotrip.New(pool, 3*time.Second)
+	txManager := transaction.New(pool)
 	ctx := context.Background()
 
 	now := time.Now().UTC()
-	driverID := uuid.New()
-
-	m1 := model.Trip{
+	m := model.Trip{
 		ID:             uuid.New(),
 		UserID:         uuid.New(),
-		DriverID:       driverID,
+		DriverID:       uuid.New(),
 		StartLatitude:  55.75,
 		StartLongitude: 37.61,
 		EndLatitude:    59.93,
@@ -115,24 +159,58 @@ func TestRepo_TransactionRollback(t *testing.T) {
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
-	if _, err := repo.Save(ctx, m1); err != nil {
-		t.Fatalf("first Save: %v", err)
-	}
+	cleanupTrip(t, pool, m.ID)
 
-	m2 := m1
-	m2.ID = uuid.New()
+	err := txManager.Do(ctx, func(txCtx context.Context) error {
+		if _, err := repo.Save(txCtx, m); err != nil {
+			return err
+		}
 
-	_, err := repo.Save(ctx, m2)
+		exec := db.ExecutorFromContext(txCtx, pool)
+		var tripsCount, historyCount int
+		if err := exec.QueryRow(txCtx,
+			"SELECT COUNT(*) FROM trips WHERE id = $1", m.ID,
+		).Scan(&tripsCount); err != nil {
+			return err
+		}
+		if err := exec.QueryRow(txCtx,
+			"SELECT COUNT(*) FROM trip_status_history WHERE trip_id = $1", m.ID,
+		).Scan(&historyCount); err != nil {
+			return err
+		}
+		if tripsCount != 1 || historyCount != 1 {
+			return fmt.Errorf("inside transaction: trips=%d, history=%d; want 1, 1", tripsCount, historyCount)
+		}
+
+		_, err := exec.Exec(txCtx, `
+			INSERT INTO trip_status_history (trip_id, to_status, changed_at)
+			VALUES ($1, $2, $3)
+		`, m.ID, "invalid", now)
+		return err
+	})
 	if err == nil {
-		t.Fatal("expected error, got nil")
+		t.Fatal("expected constraint error, got nil")
+	}
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
+		t.Fatalf("expected PostgreSQL CHECK violation (23514), got %v", err)
 	}
 
-	var count int
-	err = pool.QueryRow(ctx, "SELECT COUNT(*) FROM trips WHERE driver_id = $1", driverID).Scan(&count)
-	if err != nil {
-		t.Fatalf("count query: %v", err)
+	var tripsCount, historyCount int
+	if err := pool.QueryRow(ctx,
+		"SELECT COUNT(*) FROM trips WHERE id = $1", m.ID,
+	).Scan(&tripsCount); err != nil {
+		t.Fatalf("count trips after rollback: %v", err)
 	}
-	if count != 1 {
-		t.Errorf("trips count = %d, want 1 (вторая поездка должна была откатиться)", count)
+	if err := pool.QueryRow(ctx,
+		"SELECT COUNT(*) FROM trip_status_history WHERE trip_id = $1", m.ID,
+	).Scan(&historyCount); err != nil {
+		t.Fatalf("count history after rollback: %v", err)
+	}
+	if tripsCount != 0 {
+		t.Errorf("trips count = %d, want 0 after rollback", tripsCount)
+	}
+	if historyCount != 0 {
+		t.Errorf("history count = %d, want 0 after rollback", historyCount)
 	}
 }

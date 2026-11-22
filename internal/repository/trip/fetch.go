@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	sq "github.com/Masterminds/squirrel"
 	"github.com/google/uuid"
@@ -16,8 +15,6 @@ import (
 )
 
 func (r *Repo) GetByID(ctx context.Context, id uuid.UUID) (*model.Trip, error) {
-	start := time.Now()
-	defer r.recordDBDuration(ctx, "SELECT", start)
 	ctx, cancel := context.WithTimeout(ctx, r.queryTimeout)
 	defer cancel()
 
@@ -29,6 +26,7 @@ func (r *Repo) GetByID(ctx context.Context, id uuid.UUID) (*model.Trip, error) {
 		"end_latitude", "end_longitude",
 		"price", "status",
 		"started_at", "finished_at",
+		"created_at", "updated_at",
 	).
 		From("trips").
 		Where(sq.Eq{"id": id}).

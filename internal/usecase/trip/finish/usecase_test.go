@@ -25,13 +25,21 @@ func TestExecute_Success(t *testing.T) {
 	uc := finish.New(mockRepo, mockTx, mockMetrics, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	id := uuid.New()
-	expected := &model.Trip{ID: id, Status: string(trip.StatusCompleted)}
+
+	mockRepo.EXPECT().GetByID(gomock.Any(), id).Return(&model.Trip{
+		ID:     id,
+		Status: string(trip.StatusActive),
+	}, nil)
 
 	mockTx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) },
 	)
-	mockRepo.EXPECT().Finish(gomock.Any(), id).Return(expected, nil)
+
+	expected := &model.Trip{ID: id, Status: string(trip.StatusCompleted)}
+	mockRepo.EXPECT().Update(gomock.Any(), gomock.Any()).Return(expected, nil)
+
 	mockMetrics.EXPECT().IncCompleted(gomock.Any())
+
 	got, err := uc.Execute(context.Background(), id)
 	if err != nil {
 		t.Fatalf("Execute: unexpected error: %v", err)
@@ -52,10 +60,14 @@ func TestExecute_AlreadyCompleted(t *testing.T) {
 
 	id := uuid.New()
 
+	mockRepo.EXPECT().GetByID(gomock.Any(), id).Return(&model.Trip{
+		ID:     id,
+		Status: string(trip.StatusCompleted),
+	}, nil)
+
 	mockTx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) },
 	)
-	mockRepo.EXPECT().Finish(gomock.Any(), id).Return(nil, trip.ErrTripCompleted)
 
 	_, err := uc.Execute(context.Background(), id)
 	if !errors.Is(err, trip.ErrTripCompleted) {
@@ -74,10 +86,11 @@ func TestExecute_NotFound(t *testing.T) {
 
 	id := uuid.New()
 
+	mockRepo.EXPECT().GetByID(gomock.Any(), id).Return(nil, trip.ErrTripNotFound)
+
 	mockTx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) },
 	)
-	mockRepo.EXPECT().Finish(gomock.Any(), id).Return(nil, trip.ErrTripNotFound)
 
 	_, err := uc.Execute(context.Background(), id)
 	if !errors.Is(err, trip.ErrTripNotFound) {

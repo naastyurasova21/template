@@ -22,6 +22,8 @@ func scanTrip(row pgx.Row) (*model.Trip, error) {
 		status     string
 		startedAt  time.Time
 		finishedAt *time.Time
+		createdAt  time.Time
+		updatedAt  time.Time
 	)
 
 	err := row.Scan(
@@ -30,6 +32,7 @@ func scanTrip(row pgx.Row) (*model.Trip, error) {
 		&endLat, &endLng,
 		&price, &status,
 		&startedAt, &finishedAt,
+		&createdAt, &updatedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -47,5 +50,7 @@ func scanTrip(row pgx.Row) (*model.Trip, error) {
 		Status:         status,
 		StartedAt:      startedAt,
 		FinishedAt:     finishedAt,
+		CreatedAt:      createdAt,
+		UpdatedAt:      updatedAt,
 	}, nil
 }

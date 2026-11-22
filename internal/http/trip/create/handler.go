@@ -1,9 +1,11 @@
 package create
 
-//go:generate go tool mockgen -source ${GOFILE} -destination mocks_test.go -package ${GOPACKAGE}_test
+//go:generate go tool mockgen -source contract.go -destination mocks_test.go -package ${GOPACKAGE}_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 
@@ -22,16 +24,75 @@ func New(uc Usecase, logger *slog.Logger) *Handler {
 }
 
 func (h *Handler) CreateTrip(w http.ResponseWriter, r *http.Request, _ api.CreateTripParams) {
-	var req api.TripData
+	var raw map[string]json.RawMessage
+
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
-		h.logger.Warn("decode create trip request failed", "err", err)
-		writeProblem(w, http.StatusBadRequest, "invalid JSON body")
+
+	if err := dec.Decode(&raw); err != nil {
+		writeProblem(w, "invalid JSON body")
 		return
 	}
-	if dec.More() {
-		writeProblem(w, http.StatusBadRequest, "unexpected data after JSON body")
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		writeProblem(w, "unexpected data after JSON body")
+		return
+	}
+
+	if raw == nil {
+		writeProblem(w, "JSON object required")
+		return
+	}
+
+	required := []string{
+		"user_id",
+		"driver_id",
+		"start_point",
+		"end_point",
+		"price",
+	}
+
+	for _, field := range required {
+		value, ok := raw[field]
+		if !ok || string(value) == "null" {
+			writeProblem(w,
+				"missing required field: "+field)
+			return
+		}
+	}
+
+	for _, field := range []string{"start_point", "end_point"} {
+		var point map[string]json.RawMessage
+
+		if err := json.Unmarshal(raw[field], &point); err != nil || point == nil {
+			writeProblem(w,
+				"invalid field: "+field)
+			return
+		}
+
+		for _, coordinate := range []string{"latitude", "longitude"} {
+			value, ok := point[coordinate]
+			if !ok || string(value) == "null" {
+				writeProblem(w,
+					"missing required field: "+field+"."+coordinate)
+				return
+			}
+		}
+	}
+
+	data, err := json.Marshal(raw)
+	if err != nil {
+		writeProblem(w, "invalid JSON body")
+		return
+	}
+
+	var req api.TripData
+
+	strictDecoder := json.NewDecoder(bytes.NewReader(data))
+	strictDecoder.DisallowUnknownFields()
+
+	if err := strictDecoder.Decode(&req); err != nil {
+		writeProblem(w, "invalid JSON body")
 		return
 	}
 
@@ -47,9 +108,9 @@ func (h *Handler) CreateTrip(w http.ResponseWriter, r *http.Request, _ api.Creat
 	if err != nil {
 		status, problem := domainerror.Problem(err)
 		if status >= http.StatusInternalServerError {
-			h.logger.Error("create trip failed", "err", err)
+			h.logger.ErrorContext(r.Context(), "create trip failed", "err", err)
 		}
-		writeJSON(w, status, problem)
+		domainerror.WriteProblem(w, status, problem)
 		return
 	}
 
@@ -63,11 +124,11 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-func writeProblem(w http.ResponseWriter, status int, detail string) {
-	writeJSON(w, status, api.Problem{
+func writeProblem(w http.ResponseWriter, detail string) {
+	domainerror.WriteProblem(w, http.StatusBadRequest, api.Problem{
 		Type:   "https://tripgo.example/problems/invalid-request",
 		Title:  "Invalid request",
-		Status: int32(status), //nolint:gosec // HTTP status codes are always within int32
+		Status: http.StatusBadRequest,
 		Detail: &detail,
 		Code:   "invalid_request",
 	})

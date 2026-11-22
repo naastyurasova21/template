@@ -70,3 +70,9 @@ func ErrorHandler(w http.ResponseWriter, _ *http.Request, err error) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(problem)
 }
+
+func WriteProblem(w http.ResponseWriter, status int, problem api.Problem) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(problem)
+}

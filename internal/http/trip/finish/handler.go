@@ -1,6 +1,6 @@
 package finish
 
-//go:generate go tool mockgen -source ${GOFILE} -destination mocks_test.go -package ${GOPACKAGE}_test
+//go:generate go tool mockgen -source contract.go -destination mocks_test.go -package ${GOPACKAGE}_test
 
 import (
 	"encoding/json"
@@ -27,7 +27,7 @@ func (h *Handler) FinishTrip(w http.ResponseWriter, r *http.Request, tripId api.
 		if status >= http.StatusInternalServerError {
 			h.logger.Error("finish trip failed", "err", err)
 		}
-		writeJSON(w, status, problem)
+		domainerror.WriteProblem(w, status, problem)
 		return
 	}
 

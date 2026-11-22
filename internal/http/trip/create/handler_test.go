@@ -2,6 +2,7 @@ package create_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"github.com/naastyurasova21/template/internal/domain/trip"
 	"github.com/naastyurasova21/template/internal/http/trip/create"
 	"github.com/naastyurasova21/template/internal/model"
+	createuc "github.com/naastyurasova21/template/internal/usecase/trip/create"
 )
 
 func TestCreateTrip_Success(t *testing.T) {
@@ -90,5 +92,162 @@ func TestCreateTrip_InternalError(t *testing.T) {
 	}
 	if bytes.Contains(rr.Body.Bytes(), []byte("db connection lost")) {
 		t.Error("response body contains internal error details")
+	}
+}
+
+func TestCreateTrip_InvalidFields(t *testing.T) {
+	const validBody = `{
+        "user_id": "5cb72c04-7650-45c9-a79b-bcdba0631e0c",
+        "driver_id": "8860b315-ec86-42eb-a17c-7c163d721ff5",
+        "start_point": {"latitude": 59.9398, "longitude": 30.3146},
+        "end_point": {"latitude": 59.929, "longitude": 30.3626},
+        "price": 1450
+    }`
+
+	tests := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "missing user_id",
+			body: `{"driver_id":"8860b315-ec86-42eb-a17c-7c163d721ff5",
+                "start_point":{"latitude":59,"longitude":30},
+                "end_point":{"latitude":59,"longitude":30},"price":100}`,
+		},
+		{
+			name: "missing driver_id",
+			body: `{"user_id":"5cb72c04-7650-45c9-a79b-bcdba0631e0c",
+                "start_point":{"latitude":59,"longitude":30},
+                "end_point":{"latitude":59,"longitude":30},"price":100}`,
+		},
+		{
+			name: "missing price",
+			body: `{"user_id":"5cb72c04-7650-45c9-a79b-bcdba0631e0c",
+                "driver_id":"8860b315-ec86-42eb-a17c-7c163d721ff5",
+                "start_point":{"latitude":59,"longitude":30},
+                "end_point":{"latitude":59,"longitude":30}}`,
+		},
+		{
+			name: "missing start_point",
+			body: `{"user_id":"5cb72c04-7650-45c9-a79b-bcdba0631e0c",
+                "driver_id":"8860b315-ec86-42eb-a17c-7c163d721ff5",
+                "end_point":{"latitude":59,"longitude":30},"price":100}`,
+		},
+		{
+			name: "missing end_point",
+			body: `{"user_id":"5cb72c04-7650-45c9-a79b-bcdba0631e0c",
+                "driver_id":"8860b315-ec86-42eb-a17c-7c163d721ff5",
+                "start_point":{"latitude":59,"longitude":30},"price":100}`,
+		},
+		{
+			name: "missing latitude",
+			body: `{"user_id":"5cb72c04-7650-45c9-a79b-bcdba0631e0c",
+                "driver_id":"8860b315-ec86-42eb-a17c-7c163d721ff5",
+                "start_point":{"longitude":30},
+                "end_point":{"latitude":59,"longitude":30},"price":100}`,
+		},
+		{
+			name: "missing longitude",
+			body: `{"user_id":"5cb72c04-7650-45c9-a79b-bcdba0631e0c",
+                "driver_id":"8860b315-ec86-42eb-a17c-7c163d721ff5",
+                "start_point":{"latitude":59,"longitude":30},
+                "end_point":{"latitude":59},"price":100}`,
+		},
+		{
+			name: "null price",
+			body: `{"user_id":"5cb72c04-7650-45c9-a79b-bcdba0631e0c",
+                "driver_id":"8860b315-ec86-42eb-a17c-7c163d721ff5",
+                "start_point":{"latitude":59,"longitude":30},
+                "end_point":{"latitude":59,"longitude":30},"price":null}`,
+		},
+		{
+			name: "unknown field",
+			body: validBody[:len(validBody)-1] + `,"unknown":123}`,
+		},
+		{
+			name: "unknown coordinate field",
+			body: `{"user_id":"5cb72c04-7650-45c9-a79b-bcdba0631e0c",
+                "driver_id":"8860b315-ec86-42eb-a17c-7c163d721ff5",
+                "start_point":{"latitude":59,"longitude":30,"extra":1},
+                "end_point":{"latitude":59,"longitude":30},"price":100}`,
+		},
+		{
+			name: "two JSON objects",
+			body: validBody + ` {}`,
+		},
+		{
+			name: "JSON null",
+			body: `null`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			mockUC := NewMockUsecase(ctrl)
+			h := create.New(mockUC, slog.Default())
+
+			req := httptest.NewRequest(
+				http.MethodPost,
+				"/api/v1/trips",
+				bytes.NewBufferString(tt.body),
+			)
+			req.Header.Set("Content-Type", "application/json")
+
+			rr := httptest.NewRecorder()
+			h.CreateTrip(rr, req, api.CreateTripParams{})
+
+			if rr.Code != http.StatusBadRequest {
+				t.Errorf("status = %d, want 400", rr.Code)
+			}
+
+			if got := rr.Header().Get("Content-Type"); got != "application/problem+json" {
+				t.Errorf("Content-Type = %q, want application/problem+json", got)
+			}
+
+			if !bytes.Contains(rr.Body.Bytes(), []byte(`"code":"invalid_request"`)) {
+				t.Errorf("unexpected Problem response: %s", rr.Body.String())
+			}
+		})
+	}
+}
+
+func TestCreateTrip_ZeroPriceAllowed(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockUC := NewMockUsecase(ctrl)
+	h := create.New(mockUC, slog.Default())
+
+	body := `{
+        "user_id": "5cb72c04-7650-45c9-a79b-bcdba0631e0c",
+        "driver_id": "8860b315-ec86-42eb-a17c-7c163d721ff5",
+        "start_point": {"latitude": 59, "longitude": 30},
+        "end_point": {"latitude": 59, "longitude": 30},
+        "price": 0
+    }`
+
+	mockUC.EXPECT().
+		Execute(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, input createuc.Input) (*model.Trip, error) {
+			if input.Price != 0 {
+				t.Errorf("price = %d, want 0", input.Price)
+			}
+			return &model.Trip{
+				ID:     uuid.New(),
+				Status: string(trip.StatusActive),
+				Price:  input.Price,
+			}, nil
+		})
+
+	req := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/trips",
+		bytes.NewBufferString(body),
+	)
+
+	rr := httptest.NewRecorder()
+	h.CreateTrip(rr, req, api.CreateTripParams{})
+
+	if rr.Code != http.StatusCreated {
+		t.Errorf("status = %d, want 201", rr.Code)
 	}
 }

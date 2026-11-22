@@ -12,7 +12,8 @@ import (
 
 type (
 	TripRepository interface {
-		Finish(ctx context.Context, id uuid.UUID) (*model.Trip, error)
+		GetByID(ctx context.Context, id uuid.UUID) (*model.Trip, error)
+		Update(ctx context.Context, t model.Trip) (*model.Trip, error)
 	}
 
 	TxManager interface {
@@ -23,6 +24,6 @@ type (
 		IncCompleted(ctx context.Context)
 	}
 	Logger interface {
-		Info(msg string, args ...any)
+		InfoContext(ctx context.Context, msg string, args ...any)
 	}
 )

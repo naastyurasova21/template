@@ -2,6 +2,7 @@ package finish
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -23,8 +24,22 @@ func (u *Usecase) Execute(ctx context.Context, id uuid.UUID) (*model.Trip, error
 	var finished *model.Trip
 
 	err := u.tx.Do(ctx, func(ctx context.Context) error {
-		var err error
-		finished, err = u.repo.Finish(ctx, id)
+		m, err := u.repo.GetByID(ctx, id)
+		if err != nil {
+			return err
+		}
+
+		domainTrip := modelToDomain(m)
+
+		finishedAt := time.Now().UTC()
+
+		if err := domainTrip.Finish(finishedAt); err != nil {
+			return err
+		}
+		updatedTrip := domainToModel(domainTrip)
+		updatedTrip.UpdatedAt = finishedAt
+
+		finished, err = u.repo.Update(ctx, updatedTrip)
 		return err
 	})
 	if err != nil {
@@ -32,6 +47,8 @@ func (u *Usecase) Execute(ctx context.Context, id uuid.UUID) (*model.Trip, error
 	}
 
 	u.metrics.IncCompleted(ctx)
-	u.logger.Info("trip completed", "trip_id", finished.ID.String())
+	u.logger.InfoContext(ctx, "trip completed",
+		"trip_id", finished.ID.String(),
+	)
 	return finished, nil
 }
