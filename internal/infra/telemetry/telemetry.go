@@ -19,11 +19,19 @@ import (
 type Shutdown func(context.Context) error
 
 func Init(ctx context.Context, cfg config.Config) (Shutdown, error) {
+	if cfg.OTELExporterOTLPProtocol != "http/protobuf" {
+		return nil, fmt.Errorf(
+			"unsupported OTEL_EXPORTER_OTLP_PROTOCOL %q: only http/protobuf is supported",
+			cfg.OTELExporterOTLPProtocol,
+		)
+	}
+
 	if cfg.OTELExporterOTLPEndpoint == "" {
 		return func(context.Context) error { return nil }, nil
 	}
 
 	res, err := resource.New(ctx,
+		resource.WithFromEnv(),
 		resource.WithAttributes(
 			semconv.ServiceName(cfg.OTELServiceName),
 			semconv.ServiceVersion(cfg.ServiceVersion),
@@ -46,7 +54,6 @@ func Init(ctx context.Context, cfg config.Config) (Shutdown, error) {
 	tracerProvider := trace.NewTracerProvider(
 		trace.WithBatcher(traceExporter),
 		trace.WithResource(res),
-		trace.WithSampler(trace.ParentBased(trace.AlwaysSample())),
 	)
 	otel.SetTracerProvider(tracerProvider)
 

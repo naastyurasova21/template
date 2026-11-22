@@ -25,7 +25,7 @@ func (h *Handler) FinishTrip(w http.ResponseWriter, r *http.Request, tripId api.
 	if err != nil {
 		status, problem := domainerror.Problem(err)
 		if status >= http.StatusInternalServerError {
-			h.logger.Error("finish trip failed", "err", err)
+			h.logger.ErrorContext(r.Context(), "finish trip failed", "err", err)
 		}
 		domainerror.WriteProblem(w, status, problem)
 		return

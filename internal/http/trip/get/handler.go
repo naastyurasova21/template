@@ -25,7 +25,7 @@ func (h *Handler) GetTrip(w http.ResponseWriter, r *http.Request, tripId api.Tri
 	if err != nil {
 		status, problem := domainerror.Problem(err)
 		if status >= http.StatusInternalServerError {
-			h.logger.Error("get trip failed", "err", err)
+			h.logger.ErrorContext(r.Context(), "get trip failed", "err", err)
 		}
 		domainerror.WriteProblem(w, status, problem)
 		return
