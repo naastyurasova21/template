@@ -64,10 +64,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 
 	router := chi.NewRouter()
 	router.Use(
+		appMiddleware.Recover(logger),
 		appMiddleware.Tracing(),
 		appMiddleware.Logging(logger),
 		appMiddleware.Metrics(),
-		appMiddleware.Recover(logger),
 	)
 
 	apiHandler := api.HandlerWithOptions(serverImpl, api.ChiServerOptions{

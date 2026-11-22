@@ -12,8 +12,10 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type sqlTraceKey struct{}
@@ -75,10 +77,19 @@ func (t *SQLTracer) TraceQueryStart(
 ) context.Context {
 	ctx = t.Tracer.TraceQueryStart(ctx, conn, data)
 
+	operation := otelpgx.SQLOperationName(ctx, data.SQL)
+	collection := sqlCollection(data.SQL)
+
+	span := trace.SpanFromContext(ctx)
+	span.SetAttributes(
+		attribute.String("db.operation.name", operation),
+		attribute.String("db.collection.name", collection),
+	)
+
 	return context.WithValue(ctx, sqlTraceKey{}, sqlTraceData{
 		start:      time.Now(),
-		operation:  otelpgx.SQLOperationName(ctx, data.SQL),
-		collection: sqlCollection(data.SQL),
+		operation:  operation,
+		collection: collection,
 	})
 }
 
@@ -107,6 +118,20 @@ func (t *SQLTracer) TraceQueryEnd(
 			time.Since(state.start).Seconds(),
 			metric.WithAttributes(attrs...),
 		)
+	}
+	if data.Err != nil {
+		errorType := "other"
+
+		var pgErr *pgconn.PgError
+		if errors.As(data.Err, &pgErr) {
+			errorType = pgErr.Code
+		}
+
+		span := trace.SpanFromContext(ctx)
+		span.SetAttributes(
+			attribute.String("error.type", errorType),
+		)
+		span.SetStatus(codes.Error, data.Err.Error())
 	}
 
 	t.Tracer.TraceQueryEnd(ctx, conn, data)

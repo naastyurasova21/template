@@ -21,6 +21,6 @@ type (
 		IncCreated(ctx context.Context)
 	}
 	Logger interface {
-		Info(msg string, args ...any)
+		InfoContext(ctx context.Context, msg string, args ...any)
 	}
 )

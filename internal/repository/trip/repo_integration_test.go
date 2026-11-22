@@ -214,3 +214,78 @@ func TestRepo_TransactionRollback(t *testing.T) {
 		t.Errorf("history count = %d, want 0 after rollback", historyCount)
 	}
 }
+
+func TestRepo_DriverBusy(t *testing.T) {
+	pool := setupDB(t)
+	repo := repotrip.New(pool, 3*time.Second)
+	ctx := context.Background()
+
+	now := time.Now().UTC()
+	driverID := uuid.New()
+
+	first := model.Trip{
+		ID:             uuid.New(),
+		UserID:         uuid.New(),
+		DriverID:       driverID,
+		StartLatitude:  55.75,
+		StartLongitude: 37.61,
+		EndLatitude:    59.93,
+		EndLongitude:   30.31,
+		Price:          1000,
+		Status:         string(domaintrip.StatusActive),
+		StartedAt:      now,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+
+	second := first
+	second.ID = uuid.New()
+	second.UserID = uuid.New()
+
+	cleanupTrip(t, pool, first.ID)
+	cleanupTrip(t, pool, second.ID)
+
+	if _, err := repo.Save(ctx, first); err != nil {
+		t.Fatalf("save first trip: %v", err)
+	}
+	_, err := repo.Save(ctx, second)
+	if !errors.Is(err, domaintrip.ErrDriverBusy) {
+		t.Fatalf("save second trip: err = %v, want ErrDriverBusy", err)
+	}
+
+	var count int
+	if err := pool.QueryRow(ctx,
+		"SELECT COUNT(*) FROM trips WHERE driver_id = $1 AND status = 'active'",
+		driverID,
+	).Scan(&count); err != nil {
+		t.Fatalf("count active trips: %v", err)
+	}
+
+	if count != 1 {
+		t.Errorf("active trips = %d, want 1", count)
+	}
+
+	var tripsCount, historyCount int
+
+	if err := pool.QueryRow(ctx,
+		"SELECT COUNT(*) FROM trips WHERE id = $1",
+		second.ID,
+	).Scan(&tripsCount); err != nil {
+		t.Fatalf("count second trip: %v", err)
+	}
+
+	if err := pool.QueryRow(ctx,
+		"SELECT COUNT(*) FROM trip_status_history WHERE trip_id = $1",
+		second.ID,
+	).Scan(&historyCount); err != nil {
+		t.Fatalf("count second history: %v", err)
+	}
+
+	if tripsCount != 0 || historyCount != 0 {
+		t.Errorf(
+			"second trip persisted: trips=%d, history=%d; want 0, 0",
+			tripsCount,
+			historyCount,
+		)
+	}
+}

@@ -57,6 +57,11 @@ func TestProblem(t *testing.T) {
 			if problem.Code != tt.wantCode {
 				t.Errorf("code = %q, want %q", problem.Code, tt.wantCode)
 			}
+			if tt.wantStatus == http.StatusInternalServerError {
+				if problem.Detail != nil && *problem.Detail == "something went wrong" {
+					t.Error("internal error details leaked into Problem")
+				}
+			}
 		})
 	}
 }

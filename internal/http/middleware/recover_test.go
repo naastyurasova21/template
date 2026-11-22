@@ -23,9 +23,11 @@ func TestRecover_Panic(t *testing.T) {
 		panic("test panic")
 	})
 
-	wrapped := appmiddleware.Logging(logger)(
-		appmiddleware.Metrics()(
-			appmiddleware.Recover(logger)(handler),
+	wrapped := appmiddleware.Recover(logger)(
+		appmiddleware.Tracing()(
+			appmiddleware.Logging(logger)(
+				appmiddleware.Metrics()(handler),
+			),
 		),
 	)
 

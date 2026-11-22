@@ -57,7 +57,7 @@ func (u *Usecase) Execute(ctx context.Context, in Input) (*model.Trip, error) {
 	}
 
 	u.metrics.IncCreated(ctx)
-	u.logger.Info("trip created", "trip_id", saved.ID.String())
+	u.logger.InfoContext(ctx, "trip created", "trip_id", saved.ID.String())
 	return saved, nil
 }
 

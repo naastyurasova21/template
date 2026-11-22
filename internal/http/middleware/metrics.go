@@ -31,10 +31,22 @@ func Metrics() func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
 
-			activeAttrs := []attribute.KeyValue{
-				attribute.String("http.request.method", r.Method),
+			route := "unknown"
+
+			if routeCtx := chi.RouteContext(r.Context()); routeCtx != nil && routeCtx.Routes != nil {
+				matchCtx := chi.NewRouteContext()
+
+				if routeCtx.Routes.Match(matchCtx, r.Method, r.URL.Path) {
+					if pattern := matchCtx.RoutePattern(); pattern != "" {
+						route = pattern
+					}
+				}
 			}
 
+			activeAttrs := []attribute.KeyValue{
+				attribute.String("http.request.method", r.Method),
+				attribute.String("http.route", route),
+			}
 			activeRequests.Add(
 				r.Context(),
 				1,
@@ -44,6 +56,8 @@ func Metrics() func(next http.Handler) http.Handler {
 			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 
 			defer func() {
+				p := recover()
+
 				activeRequests.Add(
 					r.Context(),
 					-1,
@@ -55,12 +69,17 @@ func Metrics() func(next http.Handler) http.Handler {
 					route = "unknown"
 				}
 
+				status := ww.Status()
+				if p != nil {
+					status = http.StatusInternalServerError
+				}
+
 				histAttrs := []attribute.KeyValue{
 					attribute.String("http.request.method", r.Method),
 					attribute.String("http.route", route),
 					attribute.String(
 						"http.response.status_code",
-						strconv.Itoa(ww.Status()),
+						strconv.Itoa(status),
 					),
 				}
 
@@ -69,6 +88,10 @@ func Metrics() func(next http.Handler) http.Handler {
 					time.Since(start).Seconds(),
 					metric.WithAttributes(histAttrs...),
 				)
+
+				if p != nil {
+					panic(p)
+				}
 			}()
 
 			next.ServeHTTP(ww, r)
