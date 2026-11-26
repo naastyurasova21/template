@@ -75,18 +75,12 @@ func (t *Trip) Validate() error {
 		return newValidationError("price", "must be greater than or equal to 0")
 	}
 
-	if t.StartLatitude < -90 || t.StartLatitude > 90 {
-		return newValidationError("start_point.latitude", "must be in range [-90, 90]")
-	}
-	if t.StartLongitude < -180 || t.StartLongitude > 180 {
-		return newValidationError("start_point.longitude", "must be in range [-180, 180]")
+	if err := validateCoordinates(t.StartLatitude, t.StartLongitude, "start_point"); err != nil {
+		return err
 	}
 
-	if t.EndLatitude < -90 || t.EndLatitude > 90 {
-		return newValidationError("end_point.latitude", "must be in range [-90, 90]")
-	}
-	if t.EndLongitude < -180 || t.EndLongitude > 180 {
-		return newValidationError("end_point.longitude", "must be in range [-180, 180]")
+	if err := validateCoordinates(t.EndLatitude, t.EndLongitude, "end_point"); err != nil {
+		return err
 	}
 
 	return nil
