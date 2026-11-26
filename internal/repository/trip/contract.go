@@ -13,4 +13,5 @@ type Repository interface {
 	GetByID(ctx context.Context, id uuid.UUID) (*model.Trip, error)
 	Finish(ctx context.Context, id uuid.UUID) (*model.Trip, error)
 	Update(ctx context.Context, t model.Trip) (*model.Trip, error)
+	SavePosition(ctx context.Context, p model.TripPosition) (*model.TripPosition, error)
 }
