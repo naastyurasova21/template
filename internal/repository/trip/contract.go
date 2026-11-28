@@ -17,4 +17,5 @@ type Repository interface {
 	SavePosition(ctx context.Context, p model.TripPosition) (*model.TripPosition, error)
 	ListPositions(ctx context.Context, tripID uuid.UUID) ([]model.TripPosition, error)
 	FindStaleTrips(ctx context.Context, staleAfter time.Duration) ([]model.StaleTrip, error)
+	IsPositionStale(ctx context.Context, tripID uuid.UUID, staleAfter time.Duration) (bool, error)
 }
