@@ -540,3 +540,211 @@ func TestRepo_SavePositionConcurrentWithFinish(t *testing.T) {
 		})
 	}
 }
+
+func TestRepo_ListPositionsOrder(t *testing.T) {
+	pool := setupDB(t)
+	repo := repotrip.New(pool, 3*time.Second)
+	txManager := transaction.New(pool)
+	ctx := context.Background()
+
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	trip := model.Trip{
+		ID:             uuid.New(),
+		UserID:         uuid.New(),
+		DriverID:       uuid.New(),
+		StartLatitude:  55.75,
+		StartLongitude: 37.61,
+		EndLatitude:    59.93,
+		EndLongitude:   30.31,
+		Price:          1000,
+		Status:         string(domaintrip.StatusActive),
+		StartedAt:      now,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+
+	cleanupTrip(t, pool, trip.ID)
+
+	if _, err := repo.Save(ctx, trip); err != nil {
+		t.Fatalf("save trip: %v", err)
+	}
+
+	times := []time.Time{
+		now.Add(-5 * time.Minute),
+		now.Add(-10 * time.Minute),
+		now.Add(-5 * time.Minute),
+	}
+
+	for _, recordedAt := range times {
+		position := model.TripPosition{
+			TripID:     trip.ID,
+			Latitude:   59.9343,
+			Longitude:  30.3351,
+			RecordedAt: recordedAt,
+		}
+
+		err := txManager.Do(ctx, func(txCtx context.Context) error {
+			_, err := repo.SavePosition(txCtx, position)
+			return err
+		})
+		if err != nil {
+			t.Fatalf("save position: %v", err)
+		}
+	}
+
+	positions, err := repo.ListPositions(ctx, trip.ID)
+	if err != nil {
+		t.Fatalf("ListPositions: %v", err)
+	}
+
+	if len(positions) != 3 {
+		t.Fatalf("positions count = %d, want 3", len(positions))
+	}
+
+	expectedTimes := []time.Time{
+		now.Add(-10 * time.Minute),
+		now.Add(-5 * time.Minute),
+		now.Add(-5 * time.Minute),
+	}
+
+	for i, position := range positions {
+		if !position.RecordedAt.Equal(expectedTimes[i]) {
+			t.Errorf("position %d recorded_at = %v, want %v", i, position.RecordedAt, expectedTimes[i])
+		}
+	}
+
+	if positions[1].ID >= positions[2].ID {
+		t.Errorf("positions with equal recorded_at must be sorted by ascending ID")
+	}
+}
+
+func TestRepo_ListPositionsEmpty(t *testing.T) {
+	pool := setupDB(t)
+	repo := repotrip.New(pool, 3*time.Second)
+	ctx := context.Background()
+
+	now := time.Now().UTC()
+
+	trip := model.Trip{
+		ID:             uuid.New(),
+		UserID:         uuid.New(),
+		DriverID:       uuid.New(),
+		StartLatitude:  55.75,
+		StartLongitude: 37.61,
+		EndLatitude:    59.93,
+		EndLongitude:   30.31,
+		Price:          1000,
+		Status:         string(domaintrip.StatusActive),
+		StartedAt:      now,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+
+	cleanupTrip(t, pool, trip.ID)
+
+	if _, err := repo.Save(ctx, trip); err != nil {
+		t.Fatalf("save trip: %v", err)
+	}
+
+	positions, err := repo.ListPositions(ctx, trip.ID)
+	if err != nil {
+		t.Fatalf("ListPositions: %v", err)
+	}
+
+	if positions == nil {
+		t.Fatal("expected empty slice, got nil")
+	}
+
+	if len(positions) != 0 {
+		t.Errorf("positions count = %d, want 0", len(positions))
+	}
+}
+
+func TestRepo_ListPositionsNotFound(t *testing.T) {
+	pool := setupDB(t)
+	repo := repotrip.New(pool, 3*time.Second)
+	ctx := context.Background()
+
+	positions, err := repo.ListPositions(ctx, uuid.New())
+
+	if !errors.Is(err, domaintrip.ErrTripNotFound) {
+		t.Fatalf("error = %v, want ErrTripNotFound", err)
+	}
+
+	if positions != nil {
+		t.Errorf("positions = %v, want nil", positions)
+	}
+}
+
+func TestRepo_ListPositionsCompletedTrip(t *testing.T) {
+	pool := setupDB(t)
+	repo := repotrip.New(pool, 3*time.Second)
+	txManager := transaction.New(pool)
+	ctx := context.Background()
+
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	trip := model.Trip{
+		ID:             uuid.New(),
+		UserID:         uuid.New(),
+		DriverID:       uuid.New(),
+		StartLatitude:  55.75,
+		StartLongitude: 37.61,
+		EndLatitude:    59.93,
+		EndLongitude:   30.31,
+		Price:          1000,
+		Status:         string(domaintrip.StatusActive),
+		StartedAt:      now,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+
+	cleanupTrip(t, pool, trip.ID)
+
+	if _, err := repo.Save(ctx, trip); err != nil {
+		t.Fatalf("save trip: %v", err)
+	}
+
+	position := model.TripPosition{
+		TripID:     trip.ID,
+		Latitude:   59.9343,
+		Longitude:  30.3351,
+		RecordedAt: now,
+	}
+
+	err := txManager.Do(ctx, func(txCtx context.Context) error {
+		_, err := repo.SavePosition(txCtx, position)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("save position: %v", err)
+	}
+
+	finishedAt := now.Add(time.Second)
+	completed := trip
+	completed.Status = string(domaintrip.StatusCompleted)
+	completed.FinishedAt = &finishedAt
+	completed.UpdatedAt = finishedAt
+
+	err = txManager.Do(ctx, func(txCtx context.Context) error {
+		_, err := repo.Update(txCtx, completed)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("finish trip: %v", err)
+	}
+
+	positions, err := repo.ListPositions(ctx, trip.ID)
+	if err != nil {
+		t.Fatalf("ListPositions: %v", err)
+	}
+
+	if len(positions) != 1 {
+		t.Fatalf("positions count = %d, want 1", len(positions))
+	}
+
+	if !positions[0].RecordedAt.Equal(now) {
+		t.Errorf("recorded_at = %v, want %v", positions[0].RecordedAt, now)
+	}
+}
