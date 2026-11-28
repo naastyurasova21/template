@@ -281,3 +281,48 @@ func TestQueueMultipleWaitingWorkers(t *testing.T) {
 	cancel()
 	wg.Wait()
 }
+
+func TestCancelThenResubmitSkipsOldTask(t *testing.T) {
+	q := New(3)
+	tripID := uuid.New()
+
+	first := model.StaleTrip{
+		TripID:   tripID,
+		DriverID: uuid.New(),
+	}
+
+	second := model.StaleTrip{
+		TripID:   tripID,
+		DriverID: uuid.New(),
+	}
+
+	if got := q.Submit(first); got != ResultQueued {
+		t.Fatalf("first submit: got %q", got)
+	}
+
+	if !q.Cancel(tripID) {
+		t.Fatal("expected pending task to be cancelled")
+	}
+
+	if got := q.Submit(second); got != ResultQueued {
+		t.Fatalf("second submit: got %q", got)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	got, err := q.Take(ctx)
+	if err != nil {
+		t.Fatalf("take: %v", err)
+	}
+
+	if got.DriverID != second.DriverID {
+		t.Fatalf("got driver %s, want %s", got.DriverID, second.DriverID)
+	}
+
+	q.Done(tripID)
+
+	if got := q.Size(); got != 0 {
+		t.Fatalf("queue size: got %d, want 0", got)
+	}
+}

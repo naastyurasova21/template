@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/naastyurasova21/template/internal/model"
-	"github.com/naastyurasova21/template/internal/queue"
+	"github.com/naastyurasova21/template/internal/worker/positions/queue"
 )
 
 type processorFunc func(context.Context, model.StaleTrip) error
