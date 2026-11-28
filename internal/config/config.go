@@ -28,9 +28,11 @@ type Config struct {
 	OTELResourceAttributes   string
 	OTELTracesSampler        string
 	PositionStaleAfter       time.Duration
-	PositionScanInterval     time.Duration
+	PositionCheckInterval    time.Duration
 	PositionWorkers          int
 	PositionQueueSize        int
+	PushHTTPURL              string
+	PushRequestTimeout       time.Duration
 }
 
 func Load() (Config, error) {
@@ -174,7 +176,7 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
-	cfg.PositionScanInterval, err = positiveDurationEnv("POSITION_SCAN_INTERVAL")
+	cfg.PositionCheckInterval, err = positiveDurationEnv("POSITION_CHECK_INTERVAL")
 	if err != nil {
 		return Config{}, err
 	}
@@ -186,6 +188,9 @@ func Load() (Config, error) {
 
 	cfg.PositionQueueSize, err = positiveIntEnv("POSITION_QUEUE_SIZE")
 	if err != nil {
+		return Config{}, err
+	}
+	if err := loadPushConfig(&cfg); err != nil {
 		return Config{}, err
 	}
 
@@ -216,4 +221,20 @@ func positiveDurationEnv(name string) (time.Duration, error) {
 	}
 
 	return value, nil
+}
+
+func loadPushConfig(cfg *Config) error {
+	cfg.PushHTTPURL = os.Getenv("PUSH_HTTP_URL")
+	if cfg.PushHTTPURL == "" {
+		return fmt.Errorf("PUSH_HTTP_URL is required")
+	}
+
+	timeout, err := positiveDurationEnv("PUSH_REQUEST_TIMEOUT")
+	if err != nil {
+		return err
+	}
+
+	cfg.PushRequestTimeout = timeout
+
+	return nil
 }
