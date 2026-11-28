@@ -8,13 +8,15 @@ import (
 	tripcreate "github.com/naastyurasova21/template/internal/http/trip/create"
 	tripfinish "github.com/naastyurasova21/template/internal/http/trip/finish"
 	tripget "github.com/naastyurasova21/template/internal/http/trip/get"
+	trippositioncreate "github.com/naastyurasova21/template/internal/http/trip/position/create"
 )
 
 type serverImpl struct {
-	create  *tripcreate.Handler
-	get     *tripget.Handler
-	finish  *tripfinish.Handler
-	service *service.Handler
+	create         *tripcreate.Handler
+	get            *tripget.Handler
+	finish         *tripfinish.Handler
+	positionCreate *trippositioncreate.Handler
+	service        *service.Handler
 }
 
 func (s *serverImpl) CreateTrip(w http.ResponseWriter, r *http.Request, params api.CreateTripParams) {
@@ -38,7 +40,7 @@ func (s *serverImpl) Ready(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *serverImpl) CreateTripPosition(w http.ResponseWriter, r *http.Request, tripId api.TripId) {
-	w.WriteHeader(http.StatusNotImplemented)
+	s.positionCreate.CreateTripPosition(w, r, tripId)
 }
 
 func (s *serverImpl) ListTripPositions(w http.ResponseWriter, r *http.Request, tripId api.TripId) {

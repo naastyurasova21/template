@@ -19,12 +19,14 @@ import (
 	tripcreate "github.com/naastyurasova21/template/internal/http/trip/create"
 	tripfinish "github.com/naastyurasova21/template/internal/http/trip/finish"
 	tripget "github.com/naastyurasova21/template/internal/http/trip/get"
+	trippositioncreate "github.com/naastyurasova21/template/internal/http/trip/position/create"
 	"github.com/naastyurasova21/template/internal/infra/postgres/transaction"
 	"github.com/naastyurasova21/template/internal/infra/telemetry"
 	"github.com/naastyurasova21/template/internal/repository/trip"
 	usecasecreate "github.com/naastyurasova21/template/internal/usecase/trip/create"
 	usecasefinish "github.com/naastyurasova21/template/internal/usecase/trip/finish"
 	usecaseget "github.com/naastyurasova21/template/internal/usecase/trip/get"
+	usecasepositioncreate "github.com/naastyurasova21/template/internal/usecase/trip/position/create"
 )
 
 type Container struct {
@@ -49,17 +51,20 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 	createUC := usecasecreate.New(tripRepo, txManager, appMetrics, logger)
 	getUC := usecaseget.New(tripRepo)
 	finishUC := usecasefinish.New(tripRepo, txManager, appMetrics, logger)
+	positionCreateUC := usecasepositioncreate.New(tripRepo, txManager)
 
 	createHandler := tripcreate.New(createUC, logger)
 	getHandler := tripget.New(getUC, logger)
 	finishHandler := tripfinish.New(finishUC, logger)
+	positionCreateHandler := trippositioncreate.New(positionCreateUC, logger)
 	serviceHandler := service.New(pool, cfg.DatabaseQueryTimeout)
 
 	serverImpl := &serverImpl{
-		create:  createHandler,
-		get:     getHandler,
-		finish:  finishHandler,
-		service: serviceHandler,
+		create:         createHandler,
+		get:            getHandler,
+		finish:         finishHandler,
+		positionCreate: positionCreateHandler,
+		service:        serviceHandler,
 	}
 
 	router := chi.NewRouter()
