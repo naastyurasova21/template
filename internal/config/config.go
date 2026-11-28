@@ -27,6 +27,8 @@ type Config struct {
 	OTELServiceName          string
 	OTELResourceAttributes   string
 	OTELTracesSampler        string
+	PositionStaleAfter       time.Duration
+	PositionScanInterval     time.Duration
 }
 
 func Load() (Config, error) {
@@ -164,6 +166,24 @@ func Load() (Config, error) {
 	if cfg.OTELTracesSampler == "" {
 		cfg.OTELTracesSampler = "parentbased_always_on"
 	}
+
+	staleAfter, err := time.ParseDuration(os.Getenv("POSITION_STALE_AFTER"))
+	if err != nil {
+		return Config{}, fmt.Errorf("invalid POSITION_STALE_AFTER: %w", err)
+	}
+	if staleAfter <= 0 {
+		return Config{}, fmt.Errorf("POSITION_STALE_AFTER must be greater than 0")
+	}
+	cfg.PositionStaleAfter = staleAfter
+
+	scanInterval, err := time.ParseDuration(os.Getenv("POSITION_SCAN_INTERVAL"))
+	if err != nil {
+		return Config{}, fmt.Errorf("invalid POSITION_SCAN_INTERVAL: %w", err)
+	}
+	if scanInterval <= 0 {
+		return Config{}, fmt.Errorf("POSITION_SCAN_INTERVAL must be greater than 0")
+	}
+	cfg.PositionScanInterval = scanInterval
 
 	return cfg, nil
 }
