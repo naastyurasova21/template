@@ -29,6 +29,8 @@ type Config struct {
 	OTELTracesSampler        string
 	PositionStaleAfter       time.Duration
 	PositionScanInterval     time.Duration
+	PositionWorkers          int
+	PositionQueueSize        int
 }
 
 func Load() (Config, error) {
@@ -167,23 +169,51 @@ func Load() (Config, error) {
 		cfg.OTELTracesSampler = "parentbased_always_on"
 	}
 
-	staleAfter, err := time.ParseDuration(os.Getenv("POSITION_STALE_AFTER"))
+	cfg.PositionStaleAfter, err = positiveDurationEnv("POSITION_STALE_AFTER")
 	if err != nil {
-		return Config{}, fmt.Errorf("invalid POSITION_STALE_AFTER: %w", err)
+		return Config{}, err
 	}
-	if staleAfter <= 0 {
-		return Config{}, fmt.Errorf("POSITION_STALE_AFTER must be greater than 0")
-	}
-	cfg.PositionStaleAfter = staleAfter
 
-	scanInterval, err := time.ParseDuration(os.Getenv("POSITION_SCAN_INTERVAL"))
+	cfg.PositionScanInterval, err = positiveDurationEnv("POSITION_SCAN_INTERVAL")
 	if err != nil {
-		return Config{}, fmt.Errorf("invalid POSITION_SCAN_INTERVAL: %w", err)
+		return Config{}, err
 	}
-	if scanInterval <= 0 {
-		return Config{}, fmt.Errorf("POSITION_SCAN_INTERVAL must be greater than 0")
+
+	cfg.PositionWorkers, err = positiveIntEnv("POSITION_WORKERS")
+	if err != nil {
+		return Config{}, err
 	}
-	cfg.PositionScanInterval = scanInterval
+
+	cfg.PositionQueueSize, err = positiveIntEnv("POSITION_QUEUE_SIZE")
+	if err != nil {
+		return Config{}, err
+	}
 
 	return cfg, nil
+}
+
+func positiveIntEnv(name string) (int, error) {
+	value, err := strconv.Atoi(os.Getenv(name))
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s: %w", name, err)
+	}
+
+	if value <= 0 {
+		return 0, fmt.Errorf("%s must be greater than 0", name)
+	}
+
+	return value, nil
+}
+
+func positiveDurationEnv(name string) (time.Duration, error) {
+	value, err := time.ParseDuration(os.Getenv(name))
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s: %w", name, err)
+	}
+
+	if value <= 0 {
+		return 0, fmt.Errorf("%s must be greater than 0", name)
+	}
+
+	return value, nil
 }
