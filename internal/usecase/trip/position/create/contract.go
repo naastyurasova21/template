@@ -3,6 +3,8 @@ package create
 import (
 	"context"
 
+	"github.com/google/uuid"
+
 	"github.com/naastyurasova21/template/internal/model"
 )
 
@@ -12,4 +14,8 @@ type TripRepository interface {
 
 type TxManager interface {
 	Do(ctx context.Context, fn func(ctx context.Context) error) error
+}
+
+type PositionQueue interface {
+	Cancel(tripID uuid.UUID) bool
 }
