@@ -2,6 +2,7 @@ package trip
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -15,4 +16,5 @@ type Repository interface {
 	Update(ctx context.Context, t model.Trip) (*model.Trip, error)
 	SavePosition(ctx context.Context, p model.TripPosition) (*model.TripPosition, error)
 	ListPositions(ctx context.Context, tripID uuid.UUID) ([]model.TripPosition, error)
+	FindStaleTrips(ctx context.Context, staleAfter time.Duration) ([]model.StaleTrip, error)
 }
