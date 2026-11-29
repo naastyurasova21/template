@@ -71,9 +71,7 @@ func (u *Usecase) Execute(ctx context.Context, in Input) (*model.TripPosition, e
 		return nil, err
 	}
 
-	if u.queue.Cancel(in.TripID) {
-		u.metrics.IncPositionRequest(ctx, "cancelled")
-	}
+	u.queue.Cancel(in.TripID)
 
 	u.metrics.IncPositionSaved(ctx)
 

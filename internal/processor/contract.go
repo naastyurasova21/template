@@ -1,3 +1,5 @@
+//go:generate go tool mockgen -source=contract.go -destination=mocks_test.go -package=processor
+
 package processor
 
 import (

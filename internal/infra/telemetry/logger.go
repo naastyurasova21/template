@@ -41,13 +41,20 @@ func (h *traceHandler) Enabled(ctx context.Context, lvl slog.Level) bool {
 }
 
 func (h *traceHandler) Handle(ctx context.Context, r slog.Record) error {
-	if span := trace.SpanFromContext(ctx); span.SpanContext().IsValid() {
-		r.AddAttrs(
-			slog.String("trace_id", span.SpanContext().TraceID().String()),
-			slog.String("span_id", span.SpanContext().SpanID().String()),
-		)
+	traceID := ""
+	spanID := ""
+
+	if spanContext := trace.SpanFromContext(ctx).SpanContext(); spanContext.IsValid() {
+		traceID = spanContext.TraceID().String()
+		spanID = spanContext.SpanID().String()
 	}
-	r.AddAttrs(slog.String("service", "trip-service"))
+
+	r.AddAttrs(
+		slog.String("trace_id", traceID),
+		slog.String("span_id", spanID),
+		slog.String("service", "trip-service"),
+	)
+
 	return h.next.Handle(ctx, r)
 }
 

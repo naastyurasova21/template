@@ -100,6 +100,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 			appMetrics.IncStaleCheck(ctx, string(result))
 
 			if result == queue.ResultDropped {
+				appMetrics.IncPositionRequest(ctx, "dropped")
+
 				logger.WarnContext(
 					ctx,
 					"position queue is full, task dropped",

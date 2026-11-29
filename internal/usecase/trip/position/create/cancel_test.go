@@ -76,23 +76,18 @@ func TestExecuteCancelsQueueAfterCommit(t *testing.T) {
 	if metrics.calls != 1 {
 		t.Fatalf("metrics calls: got %d, want 1", metrics.calls)
 	}
-	if metrics.requestCalls != 1 {
-		t.Fatalf("request metrics calls: got %d, want 1", metrics.requestCalls)
-	}
-
-	if len(metrics.requestResults) != 1 || metrics.requestResults[0] != "cancelled" {
-		t.Fatalf("request results: got %v, want [cancelled]", metrics.requestResults)
-	}
 }
 
 func TestExecuteDoesNotCancelQueueAfterRollback(t *testing.T) {
 	queue := &cancelQueueStub{}
 	commitErr := errors.New("transaction commit failed")
 	metrics := &positionMetricsStub{}
+
 	uc := New(
 		cancelRepoStub{},
 		cancelTxStub{commitErr: commitErr},
-		queue, metrics,
+		queue,
+		metrics,
 	)
 
 	_, err := uc.Execute(context.Background(), Input{
@@ -109,30 +104,21 @@ func TestExecuteDoesNotCancelQueueAfterRollback(t *testing.T) {
 	if queue.calls != 0 {
 		t.Fatalf("cancel calls: got %d, want 0", queue.calls)
 	}
+
 	if metrics.calls != 0 {
 		t.Fatalf("metrics calls after rollback: got %d, want 0", metrics.calls)
-	}
-	if metrics.requestCalls != 0 {
-		t.Fatalf("request metrics calls after rollback: got %d, want 0", metrics.requestCalls)
 	}
 }
 
 type positionMetricsStub struct {
-	calls          int
-	requestCalls   int
-	requestResults []string
+	calls int
 }
 
 func (m *positionMetricsStub) IncPositionSaved(_ context.Context) {
 	m.calls++
 }
 
-func (m *positionMetricsStub) IncPositionRequest(_ context.Context, result string) {
-	m.requestCalls++
-	m.requestResults = append(m.requestResults, result)
-}
-
-func TestExecuteDoesNotRecordCancelledWhenQueueCancelFails(t *testing.T) {
+func TestExecuteKeepsSavedMetricWhenQueueCancelFails(t *testing.T) {
 	queue := &cancelQueueStub{returnFalse: true}
 	metrics := &positionMetricsStub{}
 	uc := New(cancelRepoStub{}, cancelTxStub{}, queue, metrics)
@@ -149,10 +135,6 @@ func TestExecuteDoesNotRecordCancelledWhenQueueCancelFails(t *testing.T) {
 
 	if queue.calls != 1 {
 		t.Fatalf("cancel calls: got %d, want 1", queue.calls)
-	}
-
-	if metrics.requestCalls != 0 {
-		t.Fatalf("cancelled metrics calls: got %d, want 0", metrics.requestCalls)
 	}
 
 	if metrics.calls != 1 {

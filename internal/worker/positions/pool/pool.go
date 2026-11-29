@@ -92,7 +92,7 @@ func (p *Pool) process(ctx context.Context, trip model.StaleTrip) {
 		span.RecordError(err)
 
 		if ctx.Err() == nil {
-			p.logger.ErrorContext(
+			p.logger.WarnContext(
 				ctx,
 				"process position request failed",
 				"trip_id", trip.TripID,

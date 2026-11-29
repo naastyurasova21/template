@@ -11,16 +11,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.uber.org/mock/gomock"
 
 	"github.com/naastyurasova21/template/internal/model"
 	"github.com/naastyurasova21/template/internal/worker/positions/queue"
 )
-
-type processorFunc func(context.Context, model.StaleTrip) error
-
-func (f processorFunc) Process(ctx context.Context, trip model.StaleTrip) error {
-	return f(ctx, trip)
-}
 
 func workerTestLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -37,6 +32,9 @@ func waitForPool(t *testing.T, done <-chan struct{}) {
 }
 
 func TestPoolProcessesTasks(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	processor := NewMockProcessor(ctrl)
+
 	q := queue.New(2)
 
 	first := model.StaleTrip{TripID: uuid.New()}
@@ -47,10 +45,13 @@ func TestPoolProcessesTasks(t *testing.T) {
 
 	processed := make(chan uuid.UUID, 2)
 
-	processor := processorFunc(func(_ context.Context, trip model.StaleTrip) error {
-		processed <- trip.TripID
-		return nil
-	})
+	processor.EXPECT().
+		Process(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, trip model.StaleTrip) error {
+			processed <- trip.TripID
+			return nil
+		}).
+		Times(2)
 
 	pool, err := New(q, processor, 2, workerTestLogger())
 	if err != nil {
@@ -93,6 +94,9 @@ func TestPoolLimitsConcurrency(t *testing.T) {
 	const workers = 3
 	const tasks = 6
 
+	ctrl := gomock.NewController(t)
+	processor := NewMockProcessor(ctrl)
+
 	q := queue.New(tasks)
 
 	for range tasks {
@@ -106,32 +110,35 @@ func TestPoolLimitsConcurrency(t *testing.T) {
 	var active atomic.Int32
 	var maximum atomic.Int32
 
-	processor := processorFunc(func(ctx context.Context, _ model.StaleTrip) error {
-		current := active.Add(1)
-		defer active.Add(-1)
+	processor.EXPECT().
+		Process(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(ctx context.Context, _ model.StaleTrip) error {
+			current := active.Add(1)
+			defer active.Add(-1)
 
-		for {
-			previous := maximum.Load()
-			if current <= previous {
-				break
+			for {
+				previous := maximum.Load()
+				if current <= previous {
+					break
+				}
+
+				if maximum.CompareAndSwap(previous, current) {
+					break
+				}
 			}
 
-			if maximum.CompareAndSwap(previous, current) {
-				break
+			started <- struct{}{}
+
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return ctx.Err()
 			}
-		}
 
-		started <- struct{}{}
-
-		select {
-		case <-release:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-
-		completed <- struct{}{}
-		return nil
-	})
+			completed <- struct{}{}
+			return nil
+		}).
+		Times(tasks)
 
 	pool, err := New(q, processor, workers, workerTestLogger())
 	if err != nil {
@@ -178,6 +185,9 @@ func TestPoolLimitsConcurrency(t *testing.T) {
 }
 
 func TestPoolReleasesTaskAfterError(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	processor := NewMockProcessor(ctrl)
+
 	q := queue.New(1)
 	trip := model.StaleTrip{TripID: uuid.New()}
 
@@ -185,10 +195,13 @@ func TestPoolReleasesTaskAfterError(t *testing.T) {
 
 	processed := make(chan struct{}, 1)
 
-	processor := processorFunc(func(_ context.Context, _ model.StaleTrip) error {
-		processed <- struct{}{}
-		return errors.New("push service unavailable")
-	})
+	processor.EXPECT().
+		Process(gomock.Any(), trip).
+		DoAndReturn(func(_ context.Context, _ model.StaleTrip) error {
+			processed <- struct{}{}
+			return errors.New("push service unavailable")
+		}).
+		Times(1)
 
 	pool, err := New(q, processor, 1, workerTestLogger())
 	if err != nil {
@@ -219,6 +232,9 @@ func TestPoolReleasesTaskAfterError(t *testing.T) {
 }
 
 func TestPoolStopsOnCancel(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	processor := NewMockProcessor(ctrl)
+
 	q := queue.New(1)
 	trip := model.StaleTrip{TripID: uuid.New()}
 
@@ -226,11 +242,14 @@ func TestPoolStopsOnCancel(t *testing.T) {
 
 	started := make(chan struct{})
 
-	processor := processorFunc(func(ctx context.Context, _ model.StaleTrip) error {
-		close(started)
-		<-ctx.Done()
-		return ctx.Err()
-	})
+	processor.EXPECT().
+		Process(gomock.Any(), trip).
+		DoAndReturn(func(ctx context.Context, _ model.StaleTrip) error {
+			close(started)
+			<-ctx.Done()
+			return ctx.Err()
+		}).
+		Times(1)
 
 	pool, err := New(q, processor, 2, workerTestLogger())
 	if err != nil {
@@ -277,19 +296,29 @@ func TestPoolRejectsInvalidWorkerCount(t *testing.T) {
 }
 
 func TestPoolActiveWorkers(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	processor := NewMockProcessor(ctrl)
+
 	q := queue.New(2)
 
 	started := make(chan struct{})
 	release := make(chan struct{})
 
-	processor := &activeProcessorStub{
-		started: started,
-		release: release,
-	}
+	processor.EXPECT().
+		Process(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(ctx context.Context, _ model.StaleTrip) error {
+			close(started)
 
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			select {
+			case <-release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}).
+		Times(1)
 
-	p, err := New(q, processor, 1, logger)
+	p, err := New(q, processor, 1, workerTestLogger())
 	if err != nil {
 		t.Fatalf("create pool: %v", err)
 	}
@@ -335,26 +364,5 @@ func TestPoolActiveWorkers(t *testing.T) {
 	}
 
 	cancel()
-
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("worker pool did not stop")
-	}
-}
-
-type activeProcessorStub struct {
-	started chan struct{}
-	release chan struct{}
-}
-
-func (p *activeProcessorStub) Process(ctx context.Context, _ model.StaleTrip) error {
-	close(p.started)
-
-	select {
-	case <-p.release:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	waitForPool(t, done)
 }

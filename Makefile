@@ -1,4 +1,4 @@
-include .env
+-include .env
 export
 
 .PHONY: help generate migrate migrate-down run build tidy lint test test-integration
@@ -16,7 +16,7 @@ help:
 
 generate:
 	go tool oapi-codegen -generate types,chi-server -package api -o api/api.gen.go contracts/openapi/trip-service.openapi.yaml
-	go generate ./internal/usecase/... ./internal/http/trip/...
+	go generate ./internal/usecase/... ./internal/http/trip/... ./internal/worker/... ./internal/processor/...
 
 migrate:
 	go tool goose -dir migrations postgres "$(DATABASE_URL)" up

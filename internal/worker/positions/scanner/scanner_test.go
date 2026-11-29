@@ -9,37 +9,19 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.uber.org/mock/gomock"
 
 	"github.com/naastyurasova21/template/internal/model"
 )
-
-type fakeRepository struct {
-	trips      []model.StaleTrip
-	err        error
-	called     bool
-	staleAfter time.Duration
-	onCall     func()
-}
-
-func (f *fakeRepository) FindStaleTrips(
-	_ context.Context,
-	staleAfter time.Duration,
-) ([]model.StaleTrip, error) {
-	f.called = true
-	f.staleAfter = staleAfter
-
-	if f.onCall != nil {
-		f.onCall()
-	}
-
-	return f.trips, f.err
-}
 
 func testLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
 func TestScannerScanSuccess(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	repo := NewMockRepository(ctrl)
+
 	first := model.StaleTrip{
 		TripID:       uuid.New(),
 		DriverID:     uuid.New(),
@@ -51,9 +33,10 @@ func TestScannerScanSuccess(t *testing.T) {
 		LastActivity: time.Now().Add(-8 * time.Minute),
 	}
 
-	repo := &fakeRepository{
-		trips: []model.StaleTrip{first, second},
-	}
+	repo.EXPECT().
+		FindStaleTrips(gomock.Any(), 5*time.Minute).
+		Return([]model.StaleTrip{first, second}, nil).
+		Times(1)
 
 	var submitted []model.StaleTrip
 
@@ -63,17 +46,8 @@ func TestScannerScanSuccess(t *testing.T) {
 
 	scanner := New(repo, 5*time.Minute, time.Second, submit, testLogger())
 
-	err := scanner.Scan(context.Background())
-	if err != nil {
+	if err := scanner.Scan(context.Background()); err != nil {
 		t.Fatalf("Scan: %v", err)
-	}
-
-	if !repo.called {
-		t.Fatal("repository was not called")
-	}
-
-	if repo.staleAfter != 5*time.Minute {
-		t.Errorf("staleAfter = %v, want 5m", repo.staleAfter)
 	}
 
 	if len(submitted) != 2 {
@@ -90,9 +64,13 @@ func TestScannerScanSuccess(t *testing.T) {
 }
 
 func TestScannerScanEmpty(t *testing.T) {
-	repo := &fakeRepository{
-		trips: []model.StaleTrip{},
-	}
+	ctrl := gomock.NewController(t)
+	repo := NewMockRepository(ctrl)
+
+	repo.EXPECT().
+		FindStaleTrips(gomock.Any(), 5*time.Minute).
+		Return([]model.StaleTrip{}, nil).
+		Times(1)
 
 	called := false
 
@@ -112,11 +90,14 @@ func TestScannerScanEmpty(t *testing.T) {
 }
 
 func TestScannerScanRepositoryError(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	repo := NewMockRepository(ctrl)
 	expectedErr := errors.New("database unavailable")
 
-	repo := &fakeRepository{
-		err: expectedErr,
-	}
+	repo.EXPECT().
+		FindStaleTrips(gomock.Any(), 5*time.Minute).
+		Return(nil, expectedErr).
+		Times(1)
 
 	called := false
 
@@ -137,14 +118,19 @@ func TestScannerScanRepositoryError(t *testing.T) {
 }
 
 func TestScannerScanCanceledContext(t *testing.T) {
-	repo := &fakeRepository{
-		trips: []model.StaleTrip{
+	ctrl := gomock.NewController(t)
+	repo := NewMockRepository(ctrl)
+
+	repo.EXPECT().
+		FindStaleTrips(gomock.Any(), 5*time.Minute).
+		Return([]model.StaleTrip{
 			{TripID: uuid.New()},
 			{TripID: uuid.New()},
-		},
-	}
+		}, nil).
+		Times(1)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
 	submitted := 0
 
@@ -166,16 +152,20 @@ func TestScannerScanCanceledContext(t *testing.T) {
 }
 
 func TestScannerRunStopsOnCancel(t *testing.T) {
-	firstScan := make(chan struct{})
+	ctrl := gomock.NewController(t)
+	repo := NewMockRepository(ctrl)
+	firstScan := make(chan struct{}, 1)
 
-	repo := &fakeRepository{
-		onCall: func() {
+	repo.EXPECT().
+		FindStaleTrips(gomock.Any(), 5*time.Minute).
+		DoAndReturn(func(_ context.Context, _ time.Duration) ([]model.StaleTrip, error) {
 			select {
 			case firstScan <- struct{}{}:
 			default:
 			}
-		},
-	}
+			return nil, nil
+		}).
+		AnyTimes()
 
 	submit := func(_ context.Context, _ model.StaleTrip) {}
 
@@ -220,6 +210,9 @@ func (f *fakeTicker) Stop() {
 }
 
 func TestScannerRunWithFakeTicker(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	repo := NewMockRepository(ctrl)
+
 	ticker := &fakeTicker{
 		ticks:   make(chan time.Time),
 		stopped: make(chan struct{}),
@@ -227,11 +220,13 @@ func TestScannerRunWithFakeTicker(t *testing.T) {
 
 	scanned := make(chan struct{}, 1)
 
-	repo := &fakeRepository{
-		onCall: func() {
+	repo.EXPECT().
+		FindStaleTrips(gomock.Any(), time.Minute).
+		DoAndReturn(func(_ context.Context, _ time.Duration) ([]model.StaleTrip, error) {
 			scanned <- struct{}{}
-		},
-	}
+			return nil, nil
+		}).
+		Times(1)
 
 	s := New(
 		repo,

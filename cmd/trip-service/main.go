@@ -66,12 +66,16 @@ func run() error {
 
 	go func() {
 		defer close(scannerDone)
+		logger.InfoContext(scannerCtx, "position scanner started")
 		c.PositionScanner.Run(scannerCtx)
+		logger.InfoContext(scannerCtx, "position scanner stopped")
 	}()
 
 	go func() {
 		defer close(workersDone)
+		logger.InfoContext(workersCtx, "position workers started", "workers", cfg.PositionWorkers)
 		c.PositionWorkers.Run(workersCtx)
+		logger.InfoContext(workersCtx, "position workers stopped")
 	}()
 
 	srvErr := make(chan error, 1)
@@ -113,11 +117,6 @@ func run() error {
 		stopWorkers,
 		workersDone,
 	)
-
-	if positionsErr == nil {
-		logger.Info("position scanner stopped")
-		logger.Info("position workers stopped")
-	}
 
 	if httpErr == nil && positionsErr == nil {
 		logger.Info("server stopped")
