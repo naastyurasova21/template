@@ -326,3 +326,42 @@ func TestCancelThenResubmitSkipsOldTask(t *testing.T) {
 		t.Fatalf("queue size: got %d, want 0", got)
 	}
 }
+
+func TestOutstandingIncludesInFlightTasks(t *testing.T) {
+	q := New(2)
+
+	trip := model.StaleTrip{
+		TripID:   uuid.New(),
+		DriverID: uuid.New(),
+	}
+
+	if got := q.Submit(trip); got != ResultQueued {
+		t.Fatalf("submit: got %q, want %q", got, ResultQueued)
+	}
+
+	if got := q.Outstanding(); got != 1 {
+		t.Fatalf("outstanding before take: got %d, want 1", got)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	_, err := q.Take(ctx)
+	if err != nil {
+		t.Fatalf("take: %v", err)
+	}
+
+	if got := q.Size(); got != 0 {
+		t.Fatalf("waiting tasks: got %d, want 0", got)
+	}
+
+	if got := q.Outstanding(); got != 1 {
+		t.Fatalf("outstanding during processing: got %d, want 1", got)
+	}
+
+	q.Done(trip.TripID)
+
+	if got := q.Outstanding(); got != 0 {
+		t.Fatalf("outstanding after done: got %d, want 0", got)
+	}
+}

@@ -126,3 +126,10 @@ func (q *Queue) Size() int {
 
 	return q.size
 }
+
+func (q *Queue) Outstanding() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	return len(q.pending)
+}

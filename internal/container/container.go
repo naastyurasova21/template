@@ -13,6 +13,7 @@ import (
 	"github.com/naastyurasova21/template/api"
 	"github.com/naastyurasova21/template/internal/config"
 	"github.com/naastyurasova21/template/internal/db"
+	"github.com/naastyurasova21/template/internal/gateway/push"
 	"github.com/naastyurasova21/template/internal/http/domainerror"
 	appMiddleware "github.com/naastyurasova21/template/internal/http/middleware"
 	"github.com/naastyurasova21/template/internal/http/service"
@@ -23,17 +24,25 @@ import (
 	trippositionlist "github.com/naastyurasova21/template/internal/http/trip/position/list"
 	"github.com/naastyurasova21/template/internal/infra/postgres/transaction"
 	"github.com/naastyurasova21/template/internal/infra/telemetry"
+	"github.com/naastyurasova21/template/internal/model"
+	"github.com/naastyurasova21/template/internal/processor"
 	"github.com/naastyurasova21/template/internal/repository/trip"
 	usecasecreate "github.com/naastyurasova21/template/internal/usecase/trip/create"
 	usecasefinish "github.com/naastyurasova21/template/internal/usecase/trip/finish"
 	usecaseget "github.com/naastyurasova21/template/internal/usecase/trip/get"
 	usecasepositioncreate "github.com/naastyurasova21/template/internal/usecase/trip/position/create"
 	usecasepositionlist "github.com/naastyurasova21/template/internal/usecase/trip/position/list"
+	positionspool "github.com/naastyurasova21/template/internal/worker/positions/pool"
+	"github.com/naastyurasova21/template/internal/worker/positions/queue"
+	"github.com/naastyurasova21/template/internal/worker/positions/scanner"
 )
 
 type Container struct {
-	Server *http.Server
-	Pool   *pgxpool.Pool
+	Server          *http.Server
+	Pool            *pgxpool.Pool
+	PositionQueue   *queue.Queue
+	PositionScanner *scanner.Scanner
+	PositionWorkers *positionspool.Pool
 }
 
 func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Container, error) {
@@ -49,11 +58,50 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 	txManager := transaction.New(pool)
 
 	tripRepo := trip.New(pool, cfg.DatabaseQueryTimeout)
+	positionQueue := queue.New(cfg.PositionQueueSize)
+	pushClient, err := push.New(cfg.PushHTTPURL, cfg.PushRequestTimeout)
+	if err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("init push client: %w", err)
+	}
+
+	positionProcessor, err := processor.New(tripRepo, pushClient, cfg.PositionStaleAfter)
+	if err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("init position processor: %w", err)
+	}
+
+	positionWorkers, err := positionspool.New(
+		positionQueue,
+		positionProcessor,
+		cfg.PositionWorkers,
+		logger,
+	)
+	if err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("init position workers: %w", err)
+	}
+	positionScanner := scanner.New(
+		tripRepo,
+		cfg.PositionStaleAfter,
+		cfg.PositionCheckInterval,
+		func(ctx context.Context, staleTrip model.StaleTrip) {
+			result := positionQueue.Submit(staleTrip)
+
+			logger.DebugContext(
+				ctx,
+				"position request queued",
+				"trip_id", staleTrip.TripID,
+				"result", result,
+			)
+		},
+		logger,
+	)
 
 	createUC := usecasecreate.New(tripRepo, txManager, appMetrics, logger)
 	getUC := usecaseget.New(tripRepo)
 	finishUC := usecasefinish.New(tripRepo, txManager, appMetrics, logger)
-	positionCreateUC := usecasepositioncreate.New(tripRepo, txManager)
+	positionCreateUC := usecasepositioncreate.New(tripRepo, txManager, positionQueue)
 	positionListUC := usecasepositionlist.New(tripRepo)
 
 	createHandler := tripcreate.New(createUC, logger)
@@ -95,7 +143,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 	}
 
 	return &Container{
-		Server: httpServer,
-		Pool:   pool,
+		Server:          httpServer,
+		Pool:            pool,
+		PositionQueue:   positionQueue,
+		PositionScanner: positionScanner,
+		PositionWorkers: positionWorkers,
 	}, nil
 }

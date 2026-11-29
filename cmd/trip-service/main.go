@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -43,6 +44,7 @@ func run() error {
 	defer func() {
 		otelCtx, cancel := context.WithTimeout(context.Background(), otelShutdownTimeout)
 		defer cancel()
+
 		if err := shutdownOtel(otelCtx); err != nil {
 			logger.Error("otel shutdown failed", "err", err)
 		}
@@ -54,28 +56,72 @@ func run() error {
 	}
 	defer c.Pool.Close()
 
+	scannerCtx, stopScanner := context.WithCancel(context.Background())
+	workersCtx, stopWorkers := context.WithCancel(context.Background())
+	defer stopScanner()
+	defer stopWorkers()
+
+	scannerDone := make(chan struct{})
+	workersDone := make(chan struct{})
+
+	go func() {
+		defer close(scannerDone)
+		c.PositionScanner.Run(scannerCtx)
+	}()
+
+	go func() {
+		defer close(workersDone)
+		c.PositionWorkers.Run(workersCtx)
+	}()
+
 	srvErr := make(chan error, 1)
+
 	go func() {
 		logger.Info("http server starting", "addr", c.Server.Addr)
-		if err := c.Server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+
+		if err := c.Server.ListenAndServe(); err != nil &&
+			!errors.Is(err, http.ErrServerClosed) {
 			srvErr <- err
 		}
 	}()
 
+	var serveErr error
+
 	select {
 	case <-ctx.Done():
 		logger.Info("shutdown signal received")
-	case err := <-srvErr:
-		return err
+	case serveErr = <-srvErr:
+		logger.Error("http server failed", "err", serveErr)
 	}
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	shutdownCtx, cancel := context.WithTimeout(
+		context.Background(),
+		cfg.ShutdownTimeout,
+	)
 	defer cancel()
 
-	if err := c.Server.Shutdown(shutdownCtx); err != nil {
-		return err
+	httpErr := c.Server.Shutdown(shutdownCtx)
+	if httpErr != nil {
+		httpErr = fmt.Errorf("shutdown HTTP server: %w", httpErr)
 	}
 
-	logger.Info("server stopped")
-	return nil
+	positionsErr := stopPositions(
+		shutdownCtx,
+		stopScanner,
+		scannerDone,
+		c.PositionQueue,
+		stopWorkers,
+		workersDone,
+	)
+
+	if positionsErr == nil {
+		logger.Info("position scanner stopped")
+		logger.Info("position workers stopped")
+	}
+
+	if httpErr == nil && positionsErr == nil {
+		logger.Info("server stopped")
+	}
+
+	return errors.Join(serveErr, httpErr, positionsErr)
 }
