@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -272,5 +273,88 @@ func TestPoolRejectsInvalidWorkerCount(t *testing.T) {
 		if pool != nil {
 			t.Errorf("workers = %d: expected nil pool", count)
 		}
+	}
+}
+
+func TestPoolActiveWorkers(t *testing.T) {
+	q := queue.New(2)
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+
+	processor := &activeProcessorStub{
+		started: started,
+		release: release,
+	}
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	p, err := New(q, processor, 1, logger)
+	if err != nil {
+		t.Fatalf("create pool: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.Run(ctx)
+	}()
+
+	task := model.StaleTrip{
+		TripID:   uuid.New(),
+		DriverID: uuid.New(),
+	}
+
+	if result := q.Submit(task); result != queue.ResultQueued {
+		t.Fatalf("submit: got %s", result)
+	}
+
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("worker did not start processing")
+	}
+
+	if got := p.Active(); got != 1 {
+		t.Fatalf("active workers: got %d, want 1", got)
+	}
+
+	close(release)
+
+	deadline := time.After(time.Second)
+	for p.Active() != 0 {
+		select {
+		case <-deadline:
+			t.Fatal("active workers did not return to zero")
+		default:
+			runtime.Gosched()
+		}
+	}
+
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("worker pool did not stop")
+	}
+}
+
+type activeProcessorStub struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (p *activeProcessorStub) Process(ctx context.Context, _ model.StaleTrip) error {
+	close(p.started)
+
+	select {
+	case <-p.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }

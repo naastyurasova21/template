@@ -282,6 +282,8 @@ func TestCreateTripPositionValidationErrors(t *testing.T) {
 			uc := positioncreate.New(
 				&validationRepository{},
 				&validationTxManager{},
+				noopPositionQueue{},
+				noopPositionMetrics{},
 			)
 
 			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -319,3 +321,15 @@ type validationTxManager struct{}
 func (m *validationTxManager) Do(context.Context, func(context.Context) error) error {
 	panic("transaction must not be started")
 }
+
+type noopPositionQueue struct{}
+
+func (noopPositionQueue) Cancel(_ uuid.UUID) bool {
+	return false
+}
+
+type noopPositionMetrics struct{}
+
+func (noopPositionMetrics) IncPositionSaved(_ context.Context) {}
+
+func (noopPositionMetrics) IncPositionRequest(_ context.Context, _ string) {}

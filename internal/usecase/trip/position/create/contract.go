@@ -19,3 +19,7 @@ type TxManager interface {
 type PositionQueue interface {
 	Cancel(tripID uuid.UUID) bool
 }
+type PositionMetrics interface {
+	IncPositionSaved(ctx context.Context)
+	IncPositionRequest(ctx context.Context, result string)
+}

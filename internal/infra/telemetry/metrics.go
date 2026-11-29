@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"time"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -9,10 +10,12 @@ import (
 )
 
 type Metrics struct {
-	TripsCreated   metric.Int64Counter
-	TripsCompleted metric.Int64Counter
-	StaleChecks    metric.Int64Counter
-	PositionsSaved metric.Int64Counter
+	TripsCreated             metric.Int64Counter
+	TripsCompleted           metric.Int64Counter
+	StaleChecks              metric.Int64Counter
+	PositionsSaved           metric.Int64Counter
+	PositionRequests         metric.Int64Counter
+	PositionRequestsDuration metric.Float64Histogram
 }
 
 func NewMetrics() (*Metrics, error) {
@@ -47,12 +50,30 @@ func NewMetrics() (*Metrics, error) {
 	if err != nil {
 		return nil, err
 	}
+	positionRequests, err := meter.Int64Counter(
+		"tripgo.position_requests",
+		metric.WithDescription("Number of position request processing results"),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	positionRequestsDuration, err := meter.Float64Histogram(
+		"tripgo.position_requests.duration",
+		metric.WithDescription("Position request processing duration"),
+		metric.WithUnit("s"),
+	)
+	if err != nil {
+		return nil, err
+	}
 
 	return &Metrics{
-		TripsCreated:   created,
-		TripsCompleted: completed,
-		StaleChecks:    staleChecks,
-		PositionsSaved: positionsSaved,
+		TripsCreated:             created,
+		TripsCompleted:           completed,
+		StaleChecks:              staleChecks,
+		PositionsSaved:           positionsSaved,
+		PositionRequests:         positionRequests,
+		PositionRequestsDuration: positionRequestsDuration,
 	}, nil
 }
 
@@ -74,4 +95,24 @@ func (m *Metrics) IncStaleCheck(ctx context.Context, result string) {
 
 func (m *Metrics) IncPositionSaved(ctx context.Context) {
 	m.PositionsSaved.Add(ctx, 1)
+}
+
+func (m *Metrics) IncPositionRequest(ctx context.Context, result string) {
+	m.PositionRequests.Add(
+		ctx,
+		1,
+		metric.WithAttributes(attribute.String("result", result)),
+	)
+}
+
+func (m *Metrics) ObservePositionRequestDuration(
+	ctx context.Context,
+	duration time.Duration,
+	result string,
+) {
+	m.PositionRequestsDuration.Record(
+		ctx,
+		duration.Seconds(),
+		metric.WithAttributes(attribute.String("result", result)),
+	)
 }

@@ -38,7 +38,7 @@ func (f *fakeTxManager) Do(ctx context.Context, fn func(context.Context) error) 
 func TestExecuteSuccess(t *testing.T) {
 	repo := &fakeRepository{}
 	tx := &fakeTxManager{}
-	uc := New(repo, tx)
+	uc := New(repo, tx, &cancelQueueStub{}, &positionMetricsStub{})
 
 	input := Input{
 		TripID:     uuid.New(),
@@ -72,7 +72,7 @@ func TestExecuteSuccess(t *testing.T) {
 func TestExecuteValidationError(t *testing.T) {
 	repo := &fakeRepository{}
 	tx := &fakeTxManager{}
-	uc := New(repo, tx)
+	uc := New(repo, tx, &cancelQueueStub{}, &positionMetricsStub{})
 
 	input := Input{
 		TripID:     uuid.New(),
@@ -99,7 +99,7 @@ func TestExecuteRepositoryError(t *testing.T) {
 	expectedErr := errors.New("database error")
 	repo := &fakeRepository{err: expectedErr}
 	tx := &fakeTxManager{}
-	uc := New(repo, tx)
+	uc := New(repo, tx, &cancelQueueStub{}, &positionMetricsStub{})
 
 	input := Input{
 		TripID:     uuid.New(),

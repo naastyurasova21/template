@@ -205,3 +205,86 @@ func TestScannerRunStopsOnCancel(t *testing.T) {
 		t.Fatal("scanner did not stop after context cancellation")
 	}
 }
+
+type fakeTicker struct {
+	ticks   chan time.Time
+	stopped chan struct{}
+}
+
+func (f *fakeTicker) Chan() <-chan time.Time {
+	return f.ticks
+}
+
+func (f *fakeTicker) Stop() {
+	close(f.stopped)
+}
+
+func TestScannerRunWithFakeTicker(t *testing.T) {
+	ticker := &fakeTicker{
+		ticks:   make(chan time.Time),
+		stopped: make(chan struct{}),
+	}
+
+	scanned := make(chan struct{}, 1)
+
+	repo := &fakeRepository{
+		onCall: func() {
+			scanned <- struct{}{}
+		},
+	}
+
+	s := New(
+		repo,
+		time.Minute,
+		time.Second,
+		func(_ context.Context, _ model.StaleTrip) {},
+		testLogger(),
+	)
+
+	ready := make(chan struct{})
+	s.newTicker = func(_ time.Duration) Ticker {
+		close(ready)
+		return ticker
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.Run(ctx)
+	}()
+
+	select {
+	case <-ready:
+	case <-time.After(time.Second):
+		t.Fatal("ticker was not created")
+	}
+
+	select {
+	case ticker.ticks <- time.Now():
+	case <-time.After(time.Second):
+		t.Fatal("scanner did not receive tick")
+	}
+
+	select {
+	case <-scanned:
+	case <-time.After(time.Second):
+		t.Fatal("scanner did not perform scan")
+	}
+
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("scanner did not stop")
+	}
+
+	select {
+	case <-ticker.stopped:
+	default:
+		t.Fatal("ticker was not stopped")
+	}
+}

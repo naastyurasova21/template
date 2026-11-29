@@ -65,7 +65,13 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 		return nil, fmt.Errorf("init push client: %w", err)
 	}
 
-	positionProcessor, err := processor.New(tripRepo, pushClient, cfg.PositionStaleAfter)
+	measuredPushClient := telemetry.NewMeasuredPushClient(pushClient, appMetrics)
+
+	positionProcessor, err := processor.New(
+		tripRepo,
+		measuredPushClient,
+		cfg.PositionStaleAfter,
+	)
 	if err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("init position processor: %w", err)
@@ -78,8 +84,11 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 		logger,
 	)
 	if err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("init position workers: %w", err)
+		return nil, err
+	}
+
+	if err := telemetry.RegisterPositionGauges(positionQueue, positionWorkers); err != nil {
+		return nil, fmt.Errorf("register position gauges: %w", err)
 	}
 	positionScanner := scanner.New(
 		tripRepo,
@@ -90,12 +99,21 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 
 			appMetrics.IncStaleCheck(ctx, string(result))
 
-			logger.DebugContext(
-				ctx,
-				"position queue submission",
-				"trip_id", staleTrip.TripID,
-				"result", result,
-			)
+			if result == queue.ResultDropped {
+				logger.WarnContext(
+					ctx,
+					"position queue is full, task dropped",
+					"trip_id", staleTrip.TripID,
+					"result", result,
+				)
+			} else {
+				logger.DebugContext(
+					ctx,
+					"position queue submission",
+					"trip_id", staleTrip.TripID,
+					"result", result,
+				)
+			}
 		},
 		logger,
 	)
@@ -103,7 +121,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 	createUC := usecasecreate.New(tripRepo, txManager, appMetrics, logger)
 	getUC := usecaseget.New(tripRepo)
 	finishUC := usecasefinish.New(tripRepo, txManager, appMetrics, logger)
-	positionCreateUC := usecasepositioncreate.New(tripRepo, txManager, positionQueue)
+	positionCreateUC := usecasepositioncreate.New(
+		tripRepo,
+		txManager,
+		positionQueue,
+		appMetrics,
+	)
 	positionListUC := usecasepositionlist.New(tripRepo)
 
 	createHandler := tripcreate.New(createUC, logger)

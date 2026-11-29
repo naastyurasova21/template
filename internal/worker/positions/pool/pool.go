@@ -5,6 +5,10 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/naastyurasova21/template/internal/model"
 )
@@ -14,6 +18,7 @@ type Pool struct {
 	processor Processor
 	workers   int
 	logger    *slog.Logger
+	active    atomic.Int64
 }
 
 func New(
@@ -64,14 +69,39 @@ func (p *Pool) runWorker(ctx context.Context) {
 }
 
 func (p *Pool) process(ctx context.Context, trip model.StaleTrip) {
+	p.active.Add(1)
+	defer p.active.Add(-1)
 	defer p.queue.Done(trip.TripID)
 
-	if err := p.processor.Process(ctx, trip); err != nil && ctx.Err() == nil {
-		p.logger.ErrorContext(
-			ctx,
-			"process position request failed",
-			"trip_id", trip.TripID,
-			"err", err,
-		)
+	options := []trace.SpanStartOption{}
+
+	if trip.ScanSpanContext.IsValid() {
+		options = append(options, trace.WithLinks(
+			trace.Link{SpanContext: trip.ScanSpanContext},
+		))
 	}
+
+	ctx, span := otel.Tracer("trip-service").Start(
+		ctx,
+		"positions.process",
+		options...,
+	)
+	defer span.End()
+
+	if err := p.processor.Process(ctx, trip); err != nil {
+		span.RecordError(err)
+
+		if ctx.Err() == nil {
+			p.logger.ErrorContext(
+				ctx,
+				"process position request failed",
+				"trip_id", trip.TripID,
+				"err", err,
+			)
+		}
+	}
+}
+
+func (p *Pool) Active() int64 {
+	return p.active.Load()
 }

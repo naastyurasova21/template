@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 )
 
 type Client struct {
@@ -51,6 +54,14 @@ func (c *Client) RequestPosition(
 	ctx context.Context,
 	driverID, tripID uuid.UUID,
 ) error {
+	ctx, span := otel.Tracer("trip-service").Start(ctx, "positions.push")
+	defer span.End()
+
+	span.SetAttributes(
+		attribute.String("trip.id", tripID.String()),
+		attribute.String("push.kind", "REQUEST_POSITION"),
+	)
+
 	payload := pushRequest{
 		RequestID:   uuid.NewString(),
 		RecipientID: driverID,
@@ -62,7 +73,10 @@ func (c *Client) RequestPosition(
 
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return fmt.Errorf("marshal push request: %w", err)
+		err = fmt.Errorf("marshal push request: %w", err)
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return err
 	}
 
 	req, err := http.NewRequestWithContext(
@@ -72,19 +86,32 @@ func (c *Client) RequestPosition(
 		bytes.NewReader(body),
 	)
 	if err != nil {
-		return fmt.Errorf("create push request: %w", err)
+		err = fmt.Errorf("create push request: %w", err)
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return err
 	}
 
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("send push request: %w", err)
+		err = fmt.Errorf("send push request: %w", err)
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return err
 	}
 	defer resp.Body.Close()
 
+	span.SetAttributes(
+		attribute.Int("http.response.status_code", resp.StatusCode),
+	)
+
 	if resp.StatusCode != http.StatusAccepted {
-		return fmt.Errorf("push service returned status %d", resp.StatusCode)
+		err = fmt.Errorf("push service returned status %d", resp.StatusCode)
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return err
 	}
 
 	return nil

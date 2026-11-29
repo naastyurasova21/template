@@ -11,22 +11,24 @@ import (
 )
 
 type Usecase struct {
-	repo  TripRepository
-	tx    TxManager
-	queue PositionQueue
+	repo    TripRepository
+	tx      TxManager
+	queue   PositionQueue
+	metrics PositionMetrics
 }
 
-func New(repo TripRepository, tx TxManager, queue ...PositionQueue) *Usecase {
-	u := &Usecase{
-		repo: repo,
-		tx:   tx,
+func New(
+	repo TripRepository,
+	tx TxManager,
+	queue PositionQueue,
+	metrics PositionMetrics,
+) *Usecase {
+	return &Usecase{
+		repo:    repo,
+		tx:      tx,
+		queue:   queue,
+		metrics: metrics,
 	}
-
-	if len(queue) > 0 {
-		u.queue = queue[0]
-	}
-
-	return u
 }
 
 type Input struct {
@@ -69,9 +71,11 @@ func (u *Usecase) Execute(ctx context.Context, in Input) (*model.TripPosition, e
 		return nil, err
 	}
 
-	if u.queue != nil {
-		u.queue.Cancel(in.TripID)
+	if u.queue.Cancel(in.TripID) {
+		u.metrics.IncPositionRequest(ctx, "cancelled")
 	}
+
+	u.metrics.IncPositionSaved(ctx)
 
 	return saved, nil
 }
