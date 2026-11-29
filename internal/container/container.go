@@ -88,9 +88,11 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 		func(ctx context.Context, staleTrip model.StaleTrip) {
 			result := positionQueue.Submit(staleTrip)
 
+			appMetrics.IncStaleCheck(ctx, string(result))
+
 			logger.DebugContext(
 				ctx,
-				"position request queued",
+				"position queue submission",
 				"trip_id", staleTrip.TripID,
 				"result", result,
 			)
