@@ -10,6 +10,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 )
 
 func TestRequestPositionSuccess(t *testing.T) {
@@ -198,5 +202,123 @@ func TestNewInvalidConfig(t *testing.T) {
 				t.Fatal("expected configuration error")
 			}
 		})
+	}
+}
+
+func TestRequestPositionPropagatesTraceContext(t *testing.T) {
+	oldProvider := otel.GetTracerProvider()
+	oldPropagator := otel.GetTextMapPropagator()
+
+	provider := sdktrace.NewTracerProvider(
+		sdktrace.WithSampler(sdktrace.AlwaysSample()),
+	)
+
+	otel.SetTracerProvider(provider)
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+
+	t.Cleanup(func() {
+		otel.SetTracerProvider(oldProvider)
+		otel.SetTextMapPropagator(oldPropagator)
+		_ = provider.Shutdown(context.Background())
+	})
+
+	received := make(chan trace.SpanContext, 1)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		extracted := propagation.TraceContext{}.Extract(
+			context.Background(),
+			propagation.HeaderCarrier(r.Header),
+		)
+
+		received <- trace.SpanContextFromContext(extracted)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, time.Second)
+	if err != nil {
+		t.Fatalf("create client: %v", err)
+	}
+	defer client.CloseIdleConnections()
+
+	ctx, parent := otel.Tracer("test").Start(
+		context.Background(),
+		"test-parent",
+	)
+	defer parent.End()
+
+	expected := parent.SpanContext()
+
+	err = client.RequestPosition(ctx, uuid.New(), uuid.New())
+	if err != nil {
+		t.Fatalf("request position: %v", err)
+	}
+
+	select {
+	case got := <-received:
+		if !got.IsValid() {
+			t.Fatal("received invalid trace context")
+		}
+
+		if got.TraceID() != expected.TraceID() {
+			t.Errorf(
+				"trace ID: got %s, want %s",
+				got.TraceID(),
+				expected.TraceID(),
+			)
+		}
+
+		if got.SpanID() == expected.SpanID() {
+			t.Error("push request should use a child span")
+		}
+
+	case <-time.After(time.Second):
+		t.Fatal("trace context was not received")
+	}
+}
+
+func TestCloseIdleConnectionsDoesNotInterruptActiveRequest(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		<-release
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, 2*time.Second)
+	if err != nil {
+		t.Fatalf("create client: %v", err)
+	}
+
+	result := make(chan error, 1)
+
+	go func() {
+		result <- client.RequestPosition(
+			context.Background(),
+			uuid.New(),
+			uuid.New(),
+		)
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		close(release)
+		t.Fatal("request did not start")
+	}
+
+	client.CloseIdleConnections()
+	close(release)
+
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatalf("active request was interrupted: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("active request did not complete")
 	}
 }

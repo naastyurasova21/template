@@ -1,11 +1,13 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"log/slog"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -365,4 +367,102 @@ func TestPoolActiveWorkers(t *testing.T) {
 
 	cancel()
 	waitForPool(t, done)
+}
+
+func TestPoolRecoversPanicAndContinues(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	processor := NewMockProcessor(ctrl)
+
+	q := queue.New(2)
+
+	first := model.StaleTrip{TripID: uuid.New()}
+	second := model.StaleTrip{TripID: uuid.New()}
+
+	if q.Submit(first) != queue.ResultQueued {
+		t.Fatal("first task was not queued")
+	}
+	if q.Submit(second) != queue.ResultQueued {
+		t.Fatal("second task was not queued")
+	}
+
+	var calls atomic.Int64
+	var panicCount atomic.Int64
+	processed := make(chan uuid.UUID, 2)
+	var logs bytes.Buffer
+
+	processor.EXPECT().
+		Process(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, trip model.StaleTrip) error {
+			switch calls.Add(1) {
+			case 1:
+				if trip.TripID != first.TripID {
+					t.Errorf("first processed trip = %s", trip.TripID)
+				}
+				panic("test processor panic")
+			case 2:
+				processed <- trip.TripID
+			case 3:
+				processed <- trip.TripID
+			}
+			return nil
+		}).
+		Times(3)
+
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+
+	pool, err := New(q, processor, 1, logger)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	pool.SetPanicRecorder(func(context.Context) {
+		panicCount.Add(1)
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		pool.Run(ctx)
+	}()
+
+	select {
+	case id := <-processed:
+		if id != second.TripID {
+			t.Errorf("processed trip = %s, want %s", id, second.TripID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("second task was not processed after panic")
+	}
+
+	if result := q.Submit(first); result != queue.ResultQueued {
+		t.Fatalf("resubmit first task = %v, want queued", result)
+	}
+
+	select {
+	case id := <-processed:
+		if id != first.TripID {
+			t.Errorf("processed trip = %s, want %s", id, first.TripID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("resubmitted task was not processed")
+	}
+
+	cancel()
+	waitForPool(t, done)
+
+	if panicCount.Load() != 1 {
+		t.Errorf("panic metric count = %d, want 1", panicCount.Load())
+	}
+
+	if pool.Active() != 0 {
+		t.Errorf("active workers = %d, want 0", pool.Active())
+	}
+
+	if !strings.Contains(logs.String(), "level=ERROR") ||
+		!strings.Contains(logs.String(), "stack=") {
+		t.Error("panic error log with stack was not recorded")
+	}
 }

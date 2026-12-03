@@ -118,6 +118,8 @@ func run() error {
 		workersDone,
 	)
 
+	c.PushClient.CloseIdleConnections()
+
 	if httpErr == nil && positionsErr == nil {
 		logger.Info("server stopped")
 	}

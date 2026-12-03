@@ -14,6 +14,8 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type Client struct {
@@ -41,10 +43,12 @@ func New(baseURL string, timeout time.Duration) (*Client, error) {
 	if (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		return nil, fmt.Errorf("invalid push URL %q", baseURL)
 	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
 
 	return &Client{
 		httpClient: &http.Client{
-			Timeout: timeout,
+			Timeout:   timeout,
+			Transport: transport,
 		},
 		url: strings.TrimRight(baseURL, "/") + "/api/v1/push",
 	}, nil
@@ -54,7 +58,11 @@ func (c *Client) RequestPosition(
 	ctx context.Context,
 	driverID, tripID uuid.UUID,
 ) error {
-	ctx, span := otel.Tracer("trip-service").Start(ctx, "positions.push")
+	ctx, span := otel.Tracer("trip-service").Start(
+		ctx,
+		"positions.push",
+		trace.WithSpanKind(trace.SpanKindClient),
+	)
 	defer span.End()
 
 	span.SetAttributes(
@@ -93,6 +101,10 @@ func (c *Client) RequestPosition(
 	}
 
 	req.Header.Set("Content-Type", "application/json")
+	otel.GetTextMapPropagator().Inject(
+		ctx,
+		propagation.HeaderCarrier(req.Header),
+	)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -115,4 +127,8 @@ func (c *Client) RequestPosition(
 	}
 
 	return nil
+}
+
+func (c *Client) CloseIdleConnections() {
+	c.httpClient.CloseIdleConnections()
 }

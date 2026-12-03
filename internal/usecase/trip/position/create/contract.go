@@ -21,4 +21,5 @@ type PositionQueue interface {
 }
 type PositionMetrics interface {
 	IncPositionSaved(ctx context.Context)
+	IncPositionRequest(ctx context.Context, result string)
 }

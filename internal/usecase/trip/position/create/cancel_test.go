@@ -76,6 +76,13 @@ func TestExecuteCancelsQueueAfterCommit(t *testing.T) {
 	if metrics.calls != 1 {
 		t.Fatalf("metrics calls: got %d, want 1", metrics.calls)
 	}
+	if len(metrics.requestResults) != 1 ||
+		metrics.requestResults[0] != "cancelled" {
+		t.Fatalf(
+			"position request results: got %v, want [cancelled]",
+			metrics.requestResults,
+		)
+	}
 }
 
 func TestExecuteDoesNotCancelQueueAfterRollback(t *testing.T) {
@@ -108,14 +115,25 @@ func TestExecuteDoesNotCancelQueueAfterRollback(t *testing.T) {
 	if metrics.calls != 0 {
 		t.Fatalf("metrics calls after rollback: got %d, want 0", metrics.calls)
 	}
+	if len(metrics.requestResults) != 0 {
+		t.Fatalf(
+			"position request results after rollback: got %v, want none",
+			metrics.requestResults,
+		)
+	}
 }
 
 type positionMetricsStub struct {
-	calls int
+	calls          int
+	requestResults []string
 }
 
 func (m *positionMetricsStub) IncPositionSaved(_ context.Context) {
 	m.calls++
+}
+
+func (m *positionMetricsStub) IncPositionRequest(_ context.Context, result string) {
+	m.requestResults = append(m.requestResults, result)
 }
 
 func TestExecuteKeepsSavedMetricWhenQueueCancelFails(t *testing.T) {
@@ -139,5 +157,11 @@ func TestExecuteKeepsSavedMetricWhenQueueCancelFails(t *testing.T) {
 
 	if metrics.calls != 1 {
 		t.Fatalf("positions saved calls: got %d, want 1", metrics.calls)
+	}
+	if len(metrics.requestResults) != 0 {
+		t.Fatalf(
+			"position request results: got %v, want none",
+			metrics.requestResults,
+		)
 	}
 }

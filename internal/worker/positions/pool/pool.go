@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/naastyurasova21/template/internal/model"
@@ -19,6 +21,7 @@ type Pool struct {
 	workers   int
 	logger    *slog.Logger
 	active    atomic.Int64
+	onPanic   func(context.Context)
 }
 
 func New(
@@ -37,6 +40,10 @@ func New(
 		workers:   workers,
 		logger:    logger,
 	}, nil
+}
+
+func (p *Pool) SetPanicRecorder(record func(context.Context)) {
+	p.onPanic = record
 }
 
 func (p *Pool) Run(ctx context.Context) {
@@ -87,6 +94,27 @@ func (p *Pool) process(ctx context.Context, trip model.StaleTrip) {
 		options...,
 	)
 	defer span.End()
+
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err := fmt.Errorf("processor panic: %v", recovered)
+
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+
+			p.logger.ErrorContext(
+				ctx,
+				"process position request panic",
+				"trip_id", trip.TripID,
+				"err", err,
+				"stack", string(debug.Stack()),
+			)
+
+			if p.onPanic != nil {
+				p.onPanic(ctx)
+			}
+		}
+	}()
 
 	if err := p.processor.Process(ctx, trip); err != nil {
 		span.RecordError(err)

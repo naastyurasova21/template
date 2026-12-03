@@ -40,6 +40,7 @@ import (
 type Container struct {
 	Server          *http.Server
 	Pool            *pgxpool.Pool
+	PushClient      *push.Client
 	PositionQueue   *queue.Queue
 	PositionScanner *scanner.Scanner
 	PositionWorkers *positionspool.Pool
@@ -86,6 +87,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 	if err != nil {
 		return nil, err
 	}
+	positionWorkers.SetPanicRecorder(func(ctx context.Context) {
+		appMetrics.IncPositionRequest(ctx, "error")
+	})
 
 	if err := telemetry.RegisterPositionGauges(positionQueue, positionWorkers); err != nil {
 		return nil, fmt.Errorf("register position gauges: %w", err)
@@ -100,8 +104,6 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 			appMetrics.IncStaleCheck(ctx, string(result))
 
 			if result == queue.ResultDropped {
-				appMetrics.IncPositionRequest(ctx, "dropped")
-
 				logger.WarnContext(
 					ctx,
 					"position queue is full, task dropped",
@@ -172,6 +174,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 	return &Container{
 		Server:          httpServer,
 		Pool:            pool,
+		PushClient:      pushClient,
 		PositionQueue:   positionQueue,
 		PositionScanner: positionScanner,
 		PositionWorkers: positionWorkers,
