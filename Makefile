@@ -1,7 +1,7 @@
 -include .env
 export
 
-.PHONY: help generate migrate migrate-down run build tidy lint test test-integration
+.PHONY: help generate generate-proto migrate migrate-down run build tidy lint test test-integration
 
 help:
 	@echo "make generate     - generate API code from OpenAPI"
@@ -14,7 +14,7 @@ help:
 	@echo "make test         - run unit tests with race detector and coverage"
 	@echo "make test-integration - run integration tests with race detector"
 
-generate:
+generate: generate-proto
 	go tool oapi-codegen -generate types,chi-server -package api -o api/api.gen.go contracts/openapi/trip-service.openapi.yaml
 	go generate ./internal/usecase/... ./internal/http/trip/... ./internal/worker/... ./internal/processor/...
 
@@ -41,3 +41,15 @@ test:
 
 test-integration:
 	go test -tags=integration -race -count=2 ./internal/repository/...
+
+generate-proto:
+	mkdir -p internal/generated
+	protoc \
+		--plugin=protoc-gen-go="$$(go tool -n protoc-gen-go)" \
+		--plugin=protoc-gen-go-grpc="$$(go tool -n protoc-gen-go-grpc)" \
+		--go_out=internal/generated \
+		--go_opt=paths=source_relative \
+		--go-grpc_out=internal/generated \
+		--go-grpc_opt=paths=source_relative \
+		-I contracts/proto \
+		contracts/proto/trip/v1/trip_service.proto
