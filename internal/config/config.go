@@ -12,6 +12,7 @@ import (
 
 type Config struct {
 	HTTPAddr        string
+	GRPCAddr        string
 	LogLevel        string
 	ShutdownTimeout time.Duration
 
@@ -46,6 +47,7 @@ func Load() (Config, error) {
 	if cfg.HTTPAddr == "" {
 		return Config{}, fmt.Errorf("HTTP_ADDR is required")
 	}
+	cfg.GRPCAddr = stringEnv("GRPC_ADDR", ":9091")
 
 	cfg.LogLevel = strings.ToLower(os.Getenv("LOG_LEVEL"))
 	if cfg.LogLevel == "" {
@@ -237,4 +239,13 @@ func loadPushConfig(cfg *Config) error {
 	cfg.PushRequestTimeout = timeout
 
 	return nil
+}
+
+func stringEnv(name, fallback string) string {
+	value := os.Getenv(name)
+	if value == "" {
+		return fallback
+	}
+
+	return value
 }

@@ -68,10 +68,10 @@ message AddPositionRequest {
 }
 
 message ListPositionsRequest {
+  reserved 2, 3, 4;
+  reserved "from", "to", "limit";
+
   string trip_id = 1;
-  google.protobuf.Timestamp from = 2;
-  google.protobuf.Timestamp to = 3;
-  int32 limit = 4;
 }
 
 message ListPositionsResponse {
