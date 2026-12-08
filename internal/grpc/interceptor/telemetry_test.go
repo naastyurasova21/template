@@ -1,0 +1,196 @@
+package interceptor_test
+
+import (
+	"context"
+	"testing"
+
+	"go.opentelemetry.io/otel"
+	otelcodes "go.opentelemetry.io/otel/codes"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/naastyurasova21/template/internal/grpc/interceptor"
+)
+
+func TestTracing(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(
+		sdktrace.WithSpanProcessor(recorder),
+	)
+
+	previous := otel.GetTracerProvider()
+	otel.SetTracerProvider(provider)
+
+	t.Cleanup(func() {
+		otel.SetTracerProvider(previous)
+		_ = provider.Shutdown(context.Background())
+	})
+
+	info := &grpc.UnaryServerInfo{FullMethod: testMethod}
+	middleware := interceptor.Tracing()
+
+	tests := []struct {
+		name string
+		code codes.Code
+	}{
+		{name: "success", code: codes.OK},
+		{name: "error", code: codes.Internal},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			before := len(recorder.Ended())
+
+			_, err := middleware(
+				context.Background(),
+				nil,
+				info,
+				func(ctx context.Context, req any) (any, error) {
+					if !trace.SpanFromContext(ctx).SpanContext().IsValid() {
+						t.Error("expected valid span context")
+					}
+
+					return nil, status.Error(tt.code, "test")
+				},
+			)
+
+			if status.Code(err) != tt.code {
+				t.Errorf("unexpected code: %v", status.Code(err))
+			}
+
+			spans := recorder.Ended()
+			if len(spans) != before+1 {
+				t.Fatal("expected one finished span")
+			}
+
+			span := spans[before]
+
+			if span.Name() != testMethod {
+				t.Errorf("unexpected span name: %s", span.Name())
+			}
+
+			if span.SpanKind() != trace.SpanKindServer {
+				t.Error("expected server span")
+			}
+
+			if tt.code != codes.OK &&
+				span.Status().Code != otelcodes.Error {
+				t.Error("expected error span status")
+			}
+
+			found := false
+
+			for _, attr := range span.Attributes() {
+				if string(attr.Key) == "rpc.grpc.status_code" {
+					found = true
+
+					if attr.Value.AsInt64() != int64(tt.code) {
+						t.Error("unexpected span status attribute")
+					}
+				}
+			}
+
+			if !found {
+				t.Error("missing gRPC status attribute")
+			}
+		})
+	}
+}
+
+func TestMetrics(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(
+		sdkmetric.WithReader(reader),
+	)
+
+	previous := otel.GetMeterProvider()
+	otel.SetMeterProvider(provider)
+
+	t.Cleanup(func() {
+		otel.SetMeterProvider(previous)
+		_ = provider.Shutdown(context.Background())
+	})
+
+	middleware, err := interceptor.Metrics()
+	if err != nil {
+		t.Fatalf("create metrics interceptor: %v", err)
+	}
+
+	info := &grpc.UnaryServerInfo{FullMethod: testMethod}
+
+	for _, code := range []codes.Code{codes.OK, codes.Internal} {
+		_, err := middleware(
+			context.Background(),
+			nil,
+			info,
+			func(ctx context.Context, req any) (any, error) {
+				return nil, status.Error(code, "test")
+			},
+		)
+
+		if status.Code(err) != code {
+			t.Errorf("unexpected code: %v", status.Code(err))
+		}
+	}
+
+	var collected metricdata.ResourceMetrics
+
+	if err := reader.Collect(context.Background(), &collected); err != nil {
+		t.Fatalf("collect metrics: %v", err)
+	}
+
+	found := false
+	results := make(map[int64]uint64)
+
+	for _, scope := range collected.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if m.Name != "rpc.server.duration" {
+				continue
+			}
+
+			found = true
+
+			histogram, ok := m.Data.(metricdata.Histogram[float64])
+			if !ok {
+				t.Fatal("expected histogram")
+			}
+
+			for _, point := range histogram.DataPoints {
+				method, ok := point.Attributes.Value("rpc.method")
+				if !ok || method.AsString() != testMethod {
+					t.Error("unexpected method attribute")
+				}
+
+				code, ok := point.Attributes.Value("rpc.grpc.status_code")
+				if !ok {
+					t.Error("missing status code attribute")
+					continue
+				}
+
+				results[code.AsInt64()] += point.Count
+
+				if point.Sum < 0 {
+					t.Error("duration must not be negative")
+				}
+			}
+		}
+	}
+
+	if !found {
+		t.Fatal("rpc.server.duration metric not found")
+	}
+
+	if results[int64(codes.OK)] != 1 {
+		t.Error("expected one successful request")
+	}
+
+	if results[int64(codes.Internal)] != 1 {
+		t.Error("expected one failed request")
+	}
+}

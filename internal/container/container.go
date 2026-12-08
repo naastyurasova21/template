@@ -9,11 +9,22 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/health"
+	healthv1 "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/reflection"
 
 	"github.com/naastyurasova21/template/api"
 	"github.com/naastyurasova21/template/internal/config"
 	"github.com/naastyurasova21/template/internal/db"
 	"github.com/naastyurasova21/template/internal/gateway/push"
+	tripv1 "github.com/naastyurasova21/template/internal/generated/trip/v1"
+	"github.com/naastyurasova21/template/internal/grpc/interceptor"
+	grpccreate "github.com/naastyurasova21/template/internal/grpc/trip/create"
+	grpcfinish "github.com/naastyurasova21/template/internal/grpc/trip/finish"
+	grpcget "github.com/naastyurasova21/template/internal/grpc/trip/get"
+	grpcpositioncreate "github.com/naastyurasova21/template/internal/grpc/trip/position/create"
+	grpcpositionlist "github.com/naastyurasova21/template/internal/grpc/trip/position/list"
 	"github.com/naastyurasova21/template/internal/http/domainerror"
 	appMiddleware "github.com/naastyurasova21/template/internal/http/middleware"
 	"github.com/naastyurasova21/template/internal/http/service"
@@ -39,6 +50,8 @@ import (
 
 type Container struct {
 	Server          *http.Server
+	GRPCServer      *grpc.Server
+	GRPCHealth      *health.Server
 	Pool            *pgxpool.Pool
 	PushClient      *push.Client
 	PositionQueue   *queue.Queue
@@ -132,6 +145,13 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 		appMetrics,
 	)
 	positionListUC := usecasepositionlist.New(tripRepo)
+	grpcImpl := &grpcServerImpl{
+		create:         grpccreate.New(createUC),
+		get:            grpcget.New(getUC),
+		finish:         grpcfinish.New(finishUC),
+		positionCreate: grpcpositioncreate.New(positionCreateUC),
+		positionList:   grpcpositionlist.New(positionListUC),
+	}
 
 	createHandler := tripcreate.New(createUC, logger)
 	getHandler := tripget.New(getUC, logger)
@@ -170,9 +190,43 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 		WriteTimeout:      10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
+	grpcMetrics, err := interceptor.Metrics()
+	if err != nil {
+		pushClient.CloseIdleConnections()
+		pool.Close()
+		return nil, fmt.Errorf("init grpc metrics: %w", err)
+	}
+
+	grpcServer := grpc.NewServer(
+		grpc.ChainUnaryInterceptor(
+			interceptor.Tracing(),
+			interceptor.Logging(logger),
+			grpcMetrics,
+			interceptor.Recover(logger),
+		),
+	)
+
+	tripv1.RegisterTripServiceServer(grpcServer, grpcImpl)
+
+	grpcHealth := health.NewServer()
+	healthv1.RegisterHealthServer(grpcServer, grpcHealth)
+
+	grpcHealth.SetServingStatus(
+		"",
+		healthv1.HealthCheckResponse_SERVING,
+	)
+
+	grpcHealth.SetServingStatus(
+		tripv1.TripService_ServiceDesc.ServiceName,
+		healthv1.HealthCheckResponse_SERVING,
+	)
+
+	reflection.Register(grpcServer)
 
 	return &Container{
 		Server:          httpServer,
+		GRPCServer:      grpcServer,
+		GRPCHealth:      grpcHealth,
 		Pool:            pool,
 		PushClient:      pushClient,
 		PositionQueue:   positionQueue,

@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
+
+	"google.golang.org/grpc"
 
 	"github.com/naastyurasova21/template/internal/config"
 	"github.com/naastyurasova21/template/internal/container"
@@ -55,6 +58,13 @@ func run() error {
 		return err
 	}
 	defer c.Pool.Close()
+	defer c.PushClient.CloseIdleConnections()
+
+	grpcListener, err := net.Listen("tcp", cfg.GRPCAddr)
+	if err != nil {
+		return fmt.Errorf("listen gRPC: %w", err)
+	}
+	defer grpcListener.Close()
 
 	scannerCtx, stopScanner := context.WithCancel(context.Background())
 	workersCtx, stopWorkers := context.WithCancel(context.Background())
@@ -78,14 +88,23 @@ func run() error {
 		logger.InfoContext(workersCtx, "position workers stopped")
 	}()
 
-	srvErr := make(chan error, 1)
+	srvErr := make(chan error, 2)
 
 	go func() {
 		logger.Info("http server starting", "addr", c.Server.Addr)
 
 		if err := c.Server.ListenAndServe(); err != nil &&
 			!errors.Is(err, http.ErrServerClosed) {
-			srvErr <- err
+			srvErr <- fmt.Errorf("HTTP server: %w", err)
+		}
+	}()
+
+	go func() {
+		logger.Info("grpc server starting", "addr", cfg.GRPCAddr)
+
+		if err := c.GRPCServer.Serve(grpcListener); err != nil &&
+			!errors.Is(err, grpc.ErrServerStopped) {
+			srvErr <- fmt.Errorf("gRPC server: %w", err)
 		}
 	}()
 
@@ -95,7 +114,7 @@ func run() error {
 	case <-ctx.Done():
 		logger.Info("shutdown signal received")
 	case serveErr = <-srvErr:
-		logger.Error("http server failed", "err", serveErr)
+		logger.Error("server failed", "err", serveErr)
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(
@@ -104,9 +123,22 @@ func run() error {
 	)
 	defer cancel()
 
+	c.GRPCHealth.Shutdown()
+
+	grpcDone := make(chan error, 1)
+
+	go func() {
+		grpcDone <- stopGRPC(shutdownCtx, c.GRPCServer)
+	}()
+
 	httpErr := c.Server.Shutdown(shutdownCtx)
 	if httpErr != nil {
 		httpErr = fmt.Errorf("shutdown HTTP server: %w", httpErr)
+	}
+
+	grpcErr := <-grpcDone
+	if grpcErr != nil {
+		grpcErr = fmt.Errorf("shutdown gRPC server: %w", grpcErr)
 	}
 
 	positionsErr := stopPositions(
@@ -118,11 +150,9 @@ func run() error {
 		workersDone,
 	)
 
-	c.PushClient.CloseIdleConnections()
-
-	if httpErr == nil && positionsErr == nil {
-		logger.Info("server stopped")
+	if httpErr == nil && grpcErr == nil && positionsErr == nil {
+		logger.Info("servers stopped")
 	}
 
-	return errors.Join(serveErr, httpErr, positionsErr)
+	return errors.Join(serveErr, httpErr, grpcErr, positionsErr)
 }
