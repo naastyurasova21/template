@@ -32,7 +32,7 @@ type Config struct {
 	PositionCheckInterval    time.Duration
 	PositionWorkers          int
 	PositionQueueSize        int
-	PushHTTPURL              string
+	PushGRPCAddr             string
 	PushRequestTimeout       time.Duration
 }
 
@@ -226,9 +226,9 @@ func positiveDurationEnv(name string) (time.Duration, error) {
 }
 
 func loadPushConfig(cfg *Config) error {
-	cfg.PushHTTPURL = os.Getenv("PUSH_HTTP_URL")
-	if cfg.PushHTTPURL == "" {
-		return fmt.Errorf("PUSH_HTTP_URL is required")
+	cfg.PushGRPCAddr = strings.TrimSpace(os.Getenv("PUSH_GRPC_ADDR"))
+	if cfg.PushGRPCAddr == "" {
+		return fmt.Errorf("PUSH_GRPC_ADDR is required")
 	}
 
 	timeout, err := positiveDurationEnv("PUSH_REQUEST_TIMEOUT")

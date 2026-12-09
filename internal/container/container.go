@@ -53,7 +53,7 @@ type Container struct {
 	GRPCServer      *grpc.Server
 	GRPCHealth      *health.Server
 	Pool            *pgxpool.Pool
-	PushClient      *push.Client
+	PushClient      *push.GRPCClient
 	PositionQueue   *queue.Queue
 	PositionScanner *scanner.Scanner
 	PositionWorkers *positionspool.Pool
@@ -64,6 +64,13 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 	if err != nil {
 		return nil, fmt.Errorf("init db pool: %w", err)
 	}
+	initialized := false
+
+	defer func() {
+		if !initialized {
+			pool.Close()
+		}
+	}()
 	appMetrics, err := telemetry.NewMetrics()
 	if err != nil {
 		return nil, fmt.Errorf("init metrics: %w", err)
@@ -73,11 +80,17 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 
 	tripRepo := trip.New(pool, cfg.DatabaseQueryTimeout)
 	positionQueue := queue.New(cfg.PositionQueueSize)
-	pushClient, err := push.New(cfg.PushHTTPURL, cfg.PushRequestTimeout)
+	pushClient, err := push.NewGRPC(cfg.PushGRPCAddr, cfg.PushRequestTimeout)
 	if err != nil {
-		pool.Close()
 		return nil, fmt.Errorf("init push client: %w", err)
 	}
+	defer func() {
+		if !initialized {
+			if err := pushClient.Close(); err != nil {
+				logger.Error("close push client", "err", err)
+			}
+		}
+	}()
 
 	measuredPushClient := telemetry.NewMeasuredPushClient(pushClient, appMetrics)
 
@@ -87,7 +100,6 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 		cfg.PositionStaleAfter,
 	)
 	if err != nil {
-		pool.Close()
 		return nil, fmt.Errorf("init position processor: %w", err)
 	}
 
@@ -192,8 +204,6 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 	}
 	grpcMetrics, err := interceptor.Metrics()
 	if err != nil {
-		pushClient.CloseIdleConnections()
-		pool.Close()
 		return nil, fmt.Errorf("init grpc metrics: %w", err)
 	}
 
@@ -222,6 +232,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 	)
 
 	reflection.Register(grpcServer)
+
+	initialized = true
 
 	return &Container{
 		Server:          httpServer,

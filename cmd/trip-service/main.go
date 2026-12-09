@@ -58,7 +58,11 @@ func run() error {
 		return err
 	}
 	defer c.Pool.Close()
-	defer c.PushClient.CloseIdleConnections()
+	defer func() {
+		if err := c.PushClient.Close(); err != nil {
+			logger.Error("close push client", "err", err)
+		}
+	}()
 
 	grpcListener, err := net.Listen("tcp", cfg.GRPCAddr)
 	if err != nil {

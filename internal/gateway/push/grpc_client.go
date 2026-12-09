@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	pushv1 "github.com/naastyurasova21/template/internal/generated/push/v1"
+	"github.com/naastyurasova21/template/internal/grpc/interceptor"
 )
 
 type GRPCClient struct {
@@ -35,9 +36,15 @@ func NewGRPC(addr string, timeout time.Duration) (*GRPCClient, error) {
 		return nil, fmt.Errorf("push timeout must be greater than 0")
 	}
 
+	clientMetrics, err := interceptor.ClientMetrics()
+	if err != nil {
+		return nil, fmt.Errorf("create push gRPC metrics: %w", err)
+	}
+
 	conn, err := grpc.NewClient(
 		addr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithUnaryInterceptor(clientMetrics),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create push gRPC client: %w", err)

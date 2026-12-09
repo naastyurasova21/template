@@ -194,3 +194,112 @@ func TestMetrics(t *testing.T) {
 		t.Error("expected one failed request")
 	}
 }
+
+func TestClientMetrics(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(
+		sdkmetric.WithReader(reader),
+	)
+
+	previous := otel.GetMeterProvider()
+	otel.SetMeterProvider(provider)
+
+	t.Cleanup(func() {
+		otel.SetMeterProvider(previous)
+		_ = provider.Shutdown(context.Background())
+	})
+
+	middleware, err := interceptor.ClientMetrics()
+	if err != nil {
+		t.Fatalf("create client metrics interceptor: %v", err)
+	}
+
+	method := "/tripgo.push.v1.PushService/SendPush"
+
+	expectedCodes := []codes.Code{
+		codes.OK,
+		codes.Unavailable,
+		codes.DeadlineExceeded,
+		codes.ResourceExhausted,
+	}
+
+	for _, code := range expectedCodes {
+		err := middleware(
+			context.Background(),
+			method,
+			nil,
+			nil,
+			nil,
+			func(
+				_ context.Context,
+				_ string,
+				_, _ any,
+				_ *grpc.ClientConn,
+				_ ...grpc.CallOption,
+			) error {
+				return status.Error(code, "test")
+			},
+		)
+
+		if status.Code(err) != code {
+			t.Errorf("got code %v, want %v", status.Code(err), code)
+		}
+	}
+
+	var collected metricdata.ResourceMetrics
+
+	if err := reader.Collect(context.Background(), &collected); err != nil {
+		t.Fatalf("collect metrics: %v", err)
+	}
+
+	found := false
+	results := make(map[int64]uint64)
+
+	for _, scope := range collected.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if m.Name != "rpc.client.duration" {
+				continue
+			}
+
+			found = true
+
+			if m.Unit != "s" {
+				t.Errorf("unexpected metric unit: %s", m.Unit)
+			}
+
+			histogram, ok := m.Data.(metricdata.Histogram[float64])
+			if !ok {
+				t.Fatal("expected histogram")
+			}
+
+			for _, point := range histogram.DataPoints {
+				rpcMethod, ok := point.Attributes.Value("rpc.method")
+				if !ok || rpcMethod.AsString() != method {
+					t.Error("unexpected method attribute")
+				}
+
+				code, ok := point.Attributes.Value("rpc.grpc.status_code")
+				if !ok {
+					t.Error("missing status code attribute")
+					continue
+				}
+
+				results[code.AsInt64()] += point.Count
+
+				if point.Sum <= 0 {
+					t.Error("duration must be positive")
+				}
+			}
+		}
+	}
+
+	if !found {
+		t.Fatal("rpc.client.duration metric not found")
+	}
+
+	for _, code := range expectedCodes {
+		if results[int64(code)] != 1 {
+			t.Errorf("expected one recorded request for code %v", code)
+		}
+	}
+}
