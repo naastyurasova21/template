@@ -7,17 +7,33 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/naastyurasova21/template/internal/model"
+	"github.com/naastyurasova21/template/internal/model/events"
 )
 
+const publishTimeout = 5 * time.Second
+
 type Usecase struct {
-	repo    TripRepository
-	tx      TxManager
-	metrics Metrics
-	logger  Logger
+	repo      TripRepository
+	tx        TxManager
+	metrics   Metrics
+	logger    Logger
+	publisher EventPublisher
 }
 
-func New(repo TripRepository, tx TxManager, metrics Metrics, logger Logger) *Usecase {
-	return &Usecase{repo: repo, tx: tx, metrics: metrics, logger: logger}
+func New(
+	repo TripRepository,
+	tx TxManager,
+	metrics Metrics,
+	logger Logger,
+	publisher EventPublisher,
+) *Usecase {
+	return &Usecase{
+		repo:      repo,
+		tx:        tx,
+		metrics:   metrics,
+		logger:    logger,
+		publisher: publisher,
+	}
 }
 
 func (u *Usecase) Execute(ctx context.Context, id uuid.UUID) (*model.Trip, error) {
@@ -36,6 +52,7 @@ func (u *Usecase) Execute(ctx context.Context, id uuid.UUID) (*model.Trip, error
 		if err := domainTrip.Finish(finishedAt); err != nil {
 			return err
 		}
+
 		updatedTrip := domainToModel(domainTrip)
 		updatedTrip.UpdatedAt = finishedAt
 
@@ -50,5 +67,33 @@ func (u *Usecase) Execute(ctx context.Context, id uuid.UUID) (*model.Trip, error
 	u.logger.InfoContext(ctx, "trip completed",
 		"trip_id", finished.ID.String(),
 	)
+
+	u.publishCompleted(ctx, finished)
+
 	return finished, nil
+}
+
+func (u *Usecase) publishCompleted(ctx context.Context, finished *model.Trip) {
+	event, err := events.NewTripCompletedEvent(*finished)
+	if err != nil {
+		u.logger.ErrorContext(ctx, "create trip completed event failed",
+			"trip_id", finished.ID.String(),
+			"err", err,
+		)
+		return
+	}
+
+	publishCtx, cancel := context.WithTimeout(
+		context.WithoutCancel(ctx),
+		publishTimeout,
+	)
+	defer cancel()
+
+	if err := u.publisher.PublishTripCompleted(publishCtx, event); err != nil {
+		u.logger.ErrorContext(publishCtx, "publish trip completed event failed",
+			"trip_id", finished.ID.String(),
+			"event_id", event.EventID.String(),
+			"err", err,
+		)
+	}
 }

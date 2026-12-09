@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/naastyurasova21/template/internal/model"
+	"github.com/naastyurasova21/template/internal/model/events"
 )
 
 type (
@@ -23,7 +24,16 @@ type (
 	Metrics interface {
 		IncCompleted(ctx context.Context)
 	}
+
 	Logger interface {
 		InfoContext(ctx context.Context, msg string, args ...any)
+		ErrorContext(ctx context.Context, msg string, args ...any)
+	}
+
+	EventPublisher interface {
+		PublishTripCompleted(
+			ctx context.Context,
+			event events.TripCompletedEvent,
+		) error
 	}
 )

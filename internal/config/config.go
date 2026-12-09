@@ -34,6 +34,11 @@ type Config struct {
 	PositionQueueSize        int
 	PushGRPCAddr             string
 	PushRequestTimeout       time.Duration
+	BrokerBrokers            []string
+	TripEventsTopic          string
+	TripCommandsTopic        string
+	TripCommandsDLQTopic     string
+	ConsumerGroup            string
 }
 
 func Load() (Config, error) {
@@ -173,26 +178,14 @@ func Load() (Config, error) {
 		cfg.OTELTracesSampler = "parentbased_always_on"
 	}
 
-	cfg.PositionStaleAfter, err = positiveDurationEnv("POSITION_STALE_AFTER")
-	if err != nil {
-		return Config{}, err
-	}
-
-	cfg.PositionCheckInterval, err = positiveDurationEnv("POSITION_CHECK_INTERVAL")
-	if err != nil {
-		return Config{}, err
-	}
-
-	cfg.PositionWorkers, err = positiveIntEnv("POSITION_WORKERS")
-	if err != nil {
-		return Config{}, err
-	}
-
-	cfg.PositionQueueSize, err = positiveIntEnv("POSITION_QUEUE_SIZE")
-	if err != nil {
+	if err := loadPositionConfig(&cfg); err != nil {
 		return Config{}, err
 	}
 	if err := loadPushConfig(&cfg); err != nil {
+		return Config{}, err
+	}
+
+	if err := loadBrokerConfig(&cfg); err != nil {
 		return Config{}, err
 	}
 
@@ -225,6 +218,32 @@ func positiveDurationEnv(name string) (time.Duration, error) {
 	return value, nil
 }
 
+func loadPositionConfig(cfg *Config) error {
+	var err error
+
+	cfg.PositionStaleAfter, err = positiveDurationEnv("POSITION_STALE_AFTER")
+	if err != nil {
+		return err
+	}
+
+	cfg.PositionCheckInterval, err = positiveDurationEnv("POSITION_CHECK_INTERVAL")
+	if err != nil {
+		return err
+	}
+
+	cfg.PositionWorkers, err = positiveIntEnv("POSITION_WORKERS")
+	if err != nil {
+		return err
+	}
+
+	cfg.PositionQueueSize, err = positiveIntEnv("POSITION_QUEUE_SIZE")
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
 func loadPushConfig(cfg *Config) error {
 	cfg.PushGRPCAddr = strings.TrimSpace(os.Getenv("PUSH_GRPC_ADDR"))
 	if cfg.PushGRPCAddr == "" {
@@ -237,6 +256,44 @@ func loadPushConfig(cfg *Config) error {
 	}
 
 	cfg.PushRequestTimeout = timeout
+
+	return nil
+}
+
+func loadBrokerConfig(cfg *Config) error {
+	brokers := strings.TrimSpace(os.Getenv("BROKER_BROKERS"))
+	if brokers == "" {
+		return fmt.Errorf("BROKER_BROKERS is required")
+	}
+
+	for _, broker := range strings.Split(brokers, ",") {
+		addr := strings.TrimSpace(broker)
+		if addr == "" {
+			return fmt.Errorf("BROKER_BROKERS contains an empty address")
+		}
+
+		cfg.BrokerBrokers = append(cfg.BrokerBrokers, addr)
+	}
+
+	cfg.TripEventsTopic = strings.TrimSpace(os.Getenv("TRIP_EVENTS_TOPIC"))
+	if cfg.TripEventsTopic == "" {
+		return fmt.Errorf("TRIP_EVENTS_TOPIC is required")
+	}
+
+	cfg.TripCommandsTopic = strings.TrimSpace(os.Getenv("TRIP_COMMANDS_TOPIC"))
+	if cfg.TripCommandsTopic == "" {
+		return fmt.Errorf("TRIP_COMMANDS_TOPIC is required")
+	}
+
+	cfg.TripCommandsDLQTopic = strings.TrimSpace(os.Getenv("TRIP_COMMANDS_DLQ_TOPIC"))
+	if cfg.TripCommandsDLQTopic == "" {
+		return fmt.Errorf("TRIP_COMMANDS_DLQ_TOPIC is required")
+	}
+
+	cfg.ConsumerGroup = strings.TrimSpace(os.Getenv("CONSUMER_GROUP"))
+	if cfg.ConsumerGroup == "" {
+		return fmt.Errorf("CONSUMER_GROUP is required")
+	}
 
 	return nil
 }

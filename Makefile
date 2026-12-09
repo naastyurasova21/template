@@ -16,8 +16,7 @@ help:
 
 generate: generate-proto
 	go tool oapi-codegen -generate types,chi-server -package api -o api/api.gen.go contracts/openapi/trip-service.openapi.yaml
-	go generate ./internal/usecase/... ./internal/http/trip/... ./internal/grpc/... ./internal/gateway/push/... ./internal/worker/... ./internal/processor/...
-
+	go generate ./internal/usecase/... ./internal/http/trip/... ./internal/grpc/... ./internal/gateway/push/... ./internal/worker/... ./internal/processor/... ./internal/infra/kafka/... ./internal/infra/telemetry/...
 migrate:
 	go tool goose -dir migrations postgres "$(DATABASE_URL)" up
 

@@ -36,7 +36,7 @@ func (c *MeasuredPushClient) RequestPosition(
 
 	result := "success"
 	if err != nil {
-		result = "error"
+		result = resultError
 	}
 
 	c.metrics.ObservePositionRequestDuration(

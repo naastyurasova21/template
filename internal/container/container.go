@@ -33,6 +33,7 @@ import (
 	tripget "github.com/naastyurasova21/template/internal/http/trip/get"
 	trippositioncreate "github.com/naastyurasova21/template/internal/http/trip/position/create"
 	trippositionlist "github.com/naastyurasova21/template/internal/http/trip/position/list"
+	"github.com/naastyurasova21/template/internal/infra/kafka"
 	"github.com/naastyurasova21/template/internal/infra/postgres/transaction"
 	"github.com/naastyurasova21/template/internal/infra/telemetry"
 	"github.com/naastyurasova21/template/internal/model"
@@ -54,6 +55,7 @@ type Container struct {
 	GRPCHealth      *health.Server
 	Pool            *pgxpool.Pool
 	PushClient      *push.GRPCClient
+	KafkaProducer   *kafka.Producer
 	PositionQueue   *queue.Queue
 	PositionScanner *scanner.Scanner
 	PositionWorkers *positionspool.Pool
@@ -93,6 +95,27 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 	}()
 
 	measuredPushClient := telemetry.NewMeasuredPushClient(pushClient, appMetrics)
+	kafkaProducer, err := kafka.NewProducer(
+		cfg.BrokerBrokers,
+		cfg.TripEventsTopic,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("init kafka producer: %w", err)
+	}
+
+	defer func() {
+		if !initialized {
+			if err := kafkaProducer.Close(); err != nil {
+				logger.Error("close kafka producer", "err", err)
+			}
+		}
+	}()
+
+	measuredEventPublisher := telemetry.NewMeasuredEventPublisher(
+		kafkaProducer,
+		appMetrics,
+		cfg.TripEventsTopic,
+	)
 
 	positionProcessor, err := processor.New(
 		tripRepo,
@@ -149,7 +172,13 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 
 	createUC := usecasecreate.New(tripRepo, txManager, appMetrics, logger)
 	getUC := usecaseget.New(tripRepo)
-	finishUC := usecasefinish.New(tripRepo, txManager, appMetrics, logger)
+	finishUC := usecasefinish.New(
+		tripRepo,
+		txManager,
+		appMetrics,
+		logger,
+		measuredEventPublisher,
+	)
 	positionCreateUC := usecasepositioncreate.New(
 		tripRepo,
 		txManager,
@@ -241,6 +270,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 		GRPCHealth:      grpcHealth,
 		Pool:            pool,
 		PushClient:      pushClient,
+		KafkaProducer:   kafkaProducer,
 		PositionQueue:   positionQueue,
 		PositionScanner: positionScanner,
 		PositionWorkers: positionWorkers,

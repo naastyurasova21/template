@@ -63,6 +63,11 @@ func run() error {
 			logger.Error("close push client", "err", err)
 		}
 	}()
+	defer func() {
+		if err := c.KafkaProducer.Close(); err != nil {
+			logger.Error("close kafka producer", "err", err)
+		}
+	}()
 
 	grpcListener, err := net.Listen("tcp", cfg.GRPCAddr)
 	if err != nil {

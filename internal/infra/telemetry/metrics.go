@@ -16,6 +16,8 @@ type Metrics struct {
 	PositionsSaved           metric.Int64Counter
 	PositionRequests         metric.Int64Counter
 	PositionRequestsDuration metric.Float64Histogram
+	MessagingPublishDuration metric.Float64Histogram
+	EventsPublished          metric.Int64Counter
 }
 
 func NewMetrics() (*Metrics, error) {
@@ -66,6 +68,22 @@ func NewMetrics() (*Metrics, error) {
 	if err != nil {
 		return nil, err
 	}
+	messagingPublishDuration, err := meter.Float64Histogram(
+		"messaging.publish.duration",
+		metric.WithDescription("Kafka message publishing duration"),
+		metric.WithUnit("s"),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	eventsPublished, err := meter.Int64Counter(
+		"tripgo.events.published",
+		metric.WithDescription("Number of event publication results"),
+	)
+	if err != nil {
+		return nil, err
+	}
 
 	return &Metrics{
 		TripsCreated:             created,
@@ -74,6 +92,8 @@ func NewMetrics() (*Metrics, error) {
 		PositionsSaved:           positionsSaved,
 		PositionRequests:         positionRequests,
 		PositionRequestsDuration: positionRequestsDuration,
+		MessagingPublishDuration: messagingPublishDuration,
+		EventsPublished:          eventsPublished,
 	}, nil
 }
 
@@ -114,5 +134,34 @@ func (m *Metrics) ObservePositionRequestDuration(
 		ctx,
 		duration.Seconds(),
 		metric.WithAttributes(attribute.String("result", result)),
+	)
+}
+
+func (m *Metrics) ObserveMessagingPublishDuration(
+	ctx context.Context,
+	duration time.Duration,
+	topic string,
+) {
+	m.MessagingPublishDuration.Record(
+		ctx,
+		duration.Seconds(),
+		metric.WithAttributes(
+			attribute.String("messaging.destination.name", topic),
+		),
+	)
+}
+
+func (m *Metrics) IncEventsPublished(
+	ctx context.Context,
+	eventType string,
+	result string,
+) {
+	m.EventsPublished.Add(
+		ctx,
+		1,
+		metric.WithAttributes(
+			attribute.String("event_type", eventType),
+			attribute.String("result", result),
+		),
 	)
 }
