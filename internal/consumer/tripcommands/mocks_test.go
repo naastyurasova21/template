@@ -14,8 +14,11 @@ import (
 	reflect "reflect"
 
 	uuid "github.com/google/uuid"
+	tripcommands "github.com/naastyurasova21/template/internal/consumer/tripcommands"
 	model "github.com/naastyurasova21/template/internal/model"
+	events "github.com/naastyurasova21/template/internal/model/events"
 	create "github.com/naastyurasova21/template/internal/usecase/trip/create"
+	kafka "github.com/segmentio/kafka-go"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -173,4 +176,139 @@ func (m *MockTripCreator) RecordCreated(ctx context.Context, tripID uuid.UUID) {
 func (mr *MockTripCreatorMockRecorder) RecordCreated(ctx, tripID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecordCreated", reflect.TypeOf((*MockTripCreator)(nil).RecordCreated), ctx, tripID)
+}
+
+// MockCommandHandler is a mock of CommandHandler interface.
+type MockCommandHandler struct {
+	ctrl     *gomock.Controller
+	recorder *MockCommandHandlerMockRecorder
+	isgomock struct{}
+}
+
+// MockCommandHandlerMockRecorder is the mock recorder for MockCommandHandler.
+type MockCommandHandlerMockRecorder struct {
+	mock *MockCommandHandler
+}
+
+// NewMockCommandHandler creates a new mock instance.
+func NewMockCommandHandler(ctrl *gomock.Controller) *MockCommandHandler {
+	mock := &MockCommandHandler{ctrl: ctrl}
+	mock.recorder = &MockCommandHandlerMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockCommandHandler) EXPECT() *MockCommandHandlerMockRecorder {
+	return m.recorder
+}
+
+// Handle mocks base method.
+func (m *MockCommandHandler) Handle(ctx context.Context, command events.CreateTripCommand) (tripcommands.Result, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Handle", ctx, command)
+	ret0, _ := ret[0].(tripcommands.Result)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Handle indicates an expected call of Handle.
+func (mr *MockCommandHandlerMockRecorder) Handle(ctx, command any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Handle", reflect.TypeOf((*MockCommandHandler)(nil).Handle), ctx, command)
+}
+
+// MockDeadLetterPublisher is a mock of DeadLetterPublisher interface.
+type MockDeadLetterPublisher struct {
+	ctrl     *gomock.Controller
+	recorder *MockDeadLetterPublisherMockRecorder
+	isgomock struct{}
+}
+
+// MockDeadLetterPublisherMockRecorder is the mock recorder for MockDeadLetterPublisher.
+type MockDeadLetterPublisherMockRecorder struct {
+	mock *MockDeadLetterPublisher
+}
+
+// NewMockDeadLetterPublisher creates a new mock instance.
+func NewMockDeadLetterPublisher(ctrl *gomock.Controller) *MockDeadLetterPublisher {
+	mock := &MockDeadLetterPublisher{ctrl: ctrl}
+	mock.recorder = &MockDeadLetterPublisherMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockDeadLetterPublisher) EXPECT() *MockDeadLetterPublisherMockRecorder {
+	return m.recorder
+}
+
+// Publish mocks base method.
+func (m *MockDeadLetterPublisher) Publish(ctx context.Context, original kafka.Message, reason string, cause error) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Publish", ctx, original, reason, cause)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// Publish indicates an expected call of Publish.
+func (mr *MockDeadLetterPublisherMockRecorder) Publish(ctx, original, reason, cause any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Publish", reflect.TypeOf((*MockDeadLetterPublisher)(nil).Publish), ctx, original, reason, cause)
+}
+
+// MockMessageLogger is a mock of MessageLogger interface.
+type MockMessageLogger struct {
+	ctrl     *gomock.Controller
+	recorder *MockMessageLoggerMockRecorder
+	isgomock struct{}
+}
+
+// MockMessageLoggerMockRecorder is the mock recorder for MockMessageLogger.
+type MockMessageLoggerMockRecorder struct {
+	mock *MockMessageLogger
+}
+
+// NewMockMessageLogger creates a new mock instance.
+func NewMockMessageLogger(ctrl *gomock.Controller) *MockMessageLogger {
+	mock := &MockMessageLogger{ctrl: ctrl}
+	mock.recorder = &MockMessageLoggerMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockMessageLogger) EXPECT() *MockMessageLoggerMockRecorder {
+	return m.recorder
+}
+
+// ErrorContext mocks base method.
+func (m *MockMessageLogger) ErrorContext(ctx context.Context, msg string, args ...any) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx, msg}
+	for _, a := range args {
+		varargs = append(varargs, a)
+	}
+	m.ctrl.Call(m, "ErrorContext", varargs...)
+}
+
+// ErrorContext indicates an expected call of ErrorContext.
+func (mr *MockMessageLoggerMockRecorder) ErrorContext(ctx, msg any, args ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx, msg}, args...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ErrorContext", reflect.TypeOf((*MockMessageLogger)(nil).ErrorContext), varargs...)
+}
+
+// InfoContext mocks base method.
+func (m *MockMessageLogger) InfoContext(ctx context.Context, msg string, args ...any) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx, msg}
+	for _, a := range args {
+		varargs = append(varargs, a)
+	}
+	m.ctrl.Call(m, "InfoContext", varargs...)
+}
+
+// InfoContext indicates an expected call of InfoContext.
+func (mr *MockMessageLoggerMockRecorder) InfoContext(ctx, msg any, args ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx, msg}, args...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InfoContext", reflect.TypeOf((*MockMessageLogger)(nil).InfoContext), varargs...)
 }

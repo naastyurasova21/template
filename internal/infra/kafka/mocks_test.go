@@ -73,3 +73,146 @@ func (mr *MockmessageWriterMockRecorder) WriteMessages(ctx any, msgs ...any) *go
 	varargs := append([]any{ctx}, msgs...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WriteMessages", reflect.TypeOf((*MockmessageWriter)(nil).WriteMessages), varargs...)
 }
+
+// MockmessageReader is a mock of messageReader interface.
+type MockmessageReader struct {
+	ctrl     *gomock.Controller
+	recorder *MockmessageReaderMockRecorder
+	isgomock struct{}
+}
+
+// MockmessageReaderMockRecorder is the mock recorder for MockmessageReader.
+type MockmessageReaderMockRecorder struct {
+	mock *MockmessageReader
+}
+
+// NewMockmessageReader creates a new mock instance.
+func NewMockmessageReader(ctrl *gomock.Controller) *MockmessageReader {
+	mock := &MockmessageReader{ctrl: ctrl}
+	mock.recorder = &MockmessageReaderMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockmessageReader) EXPECT() *MockmessageReaderMockRecorder {
+	return m.recorder
+}
+
+// Close mocks base method.
+func (m *MockmessageReader) Close() error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Close")
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// Close indicates an expected call of Close.
+func (mr *MockmessageReaderMockRecorder) Close() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Close", reflect.TypeOf((*MockmessageReader)(nil).Close))
+}
+
+// FetchMessage mocks base method.
+func (m *MockmessageReader) FetchMessage(ctx context.Context) (kafka.Message, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FetchMessage", ctx)
+	ret0, _ := ret[0].(kafka.Message)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FetchMessage indicates an expected call of FetchMessage.
+func (mr *MockmessageReaderMockRecorder) FetchMessage(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FetchMessage", reflect.TypeOf((*MockmessageReader)(nil).FetchMessage), ctx)
+}
+
+// SetOffset mocks base method.
+func (m *MockmessageReader) SetOffset(offset int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetOffset", offset)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SetOffset indicates an expected call of SetOffset.
+func (mr *MockmessageReaderMockRecorder) SetOffset(offset any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetOffset", reflect.TypeOf((*MockmessageReader)(nil).SetOffset), offset)
+}
+
+// MockoffsetCommitter is a mock of offsetCommitter interface.
+type MockoffsetCommitter struct {
+	ctrl     *gomock.Controller
+	recorder *MockoffsetCommitterMockRecorder
+	isgomock struct{}
+}
+
+// MockoffsetCommitterMockRecorder is the mock recorder for MockoffsetCommitter.
+type MockoffsetCommitterMockRecorder struct {
+	mock *MockoffsetCommitter
+}
+
+// NewMockoffsetCommitter creates a new mock instance.
+func NewMockoffsetCommitter(ctrl *gomock.Controller) *MockoffsetCommitter {
+	mock := &MockoffsetCommitter{ctrl: ctrl}
+	mock.recorder = &MockoffsetCommitterMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockoffsetCommitter) EXPECT() *MockoffsetCommitterMockRecorder {
+	return m.recorder
+}
+
+// CommitOffsets mocks base method.
+func (m *MockoffsetCommitter) CommitOffsets(offsets map[string]map[int]int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CommitOffsets", offsets)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// CommitOffsets indicates an expected call of CommitOffsets.
+func (mr *MockoffsetCommitterMockRecorder) CommitOffsets(offsets any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CommitOffsets", reflect.TypeOf((*MockoffsetCommitter)(nil).CommitOffsets), offsets)
+}
+
+// MockMessageHandler is a mock of MessageHandler interface.
+type MockMessageHandler struct {
+	ctrl     *gomock.Controller
+	recorder *MockMessageHandlerMockRecorder
+	isgomock struct{}
+}
+
+// MockMessageHandlerMockRecorder is the mock recorder for MockMessageHandler.
+type MockMessageHandlerMockRecorder struct {
+	mock *MockMessageHandler
+}
+
+// NewMockMessageHandler creates a new mock instance.
+func NewMockMessageHandler(ctrl *gomock.Controller) *MockMessageHandler {
+	mock := &MockMessageHandler{ctrl: ctrl}
+	mock.recorder = &MockMessageHandlerMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockMessageHandler) EXPECT() *MockMessageHandlerMockRecorder {
+	return m.recorder
+}
+
+// HandleMessage mocks base method.
+func (m *MockMessageHandler) HandleMessage(ctx context.Context, message kafka.Message) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "HandleMessage", ctx, message)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// HandleMessage indicates an expected call of HandleMessage.
+func (mr *MockMessageHandlerMockRecorder) HandleMessage(ctx, message any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HandleMessage", reflect.TypeOf((*MockMessageHandler)(nil).HandleMessage), ctx, message)
+}

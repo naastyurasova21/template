@@ -18,7 +18,10 @@ import (
 	"github.com/naastyurasova21/template/internal/model/events"
 )
 
-const testTopic = "trip.events.v1"
+const (
+	testTopic  = "trip.events.v1"
+	testBroker = "localhost:24092"
+)
 
 func testEvent() events.TripCompletedEvent {
 	now := time.Now().UTC()
@@ -141,7 +144,7 @@ func TestPublishTripCompletedMarshalError(t *testing.T) {
 
 func TestNewProducer(t *testing.T) {
 	producer, err := NewProducer(
-		[]string{"localhost:24092"},
+		[]string{testBroker},
 		testTopic,
 	)
 	if err != nil {
@@ -169,7 +172,7 @@ func TestNewProducerInvalidConfig(t *testing.T) {
 		},
 		{
 			name:    "missing topic",
-			brokers: []string{"localhost:24092"},
+			brokers: []string{testBroker},
 		},
 	}
 

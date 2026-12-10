@@ -6,8 +6,10 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	kafkago "github.com/segmentio/kafka-go"
 
 	"github.com/naastyurasova21/template/internal/model"
+	"github.com/naastyurasova21/template/internal/model/events"
 	"github.com/naastyurasova21/template/internal/usecase/trip/create"
 )
 
@@ -24,4 +26,17 @@ type TxManager interface {
 type TripCreator interface {
 	CreateInTransaction(ctx context.Context, in create.Input) (*model.Trip, error)
 	RecordCreated(ctx context.Context, tripID uuid.UUID)
+}
+
+type CommandHandler interface {
+	Handle(ctx context.Context, command events.CreateTripCommand) (Result, error)
+}
+
+type DeadLetterPublisher interface {
+	Publish(ctx context.Context, original kafkago.Message, reason string, cause error) error
+}
+
+type MessageLogger interface {
+	InfoContext(ctx context.Context, msg string, args ...any)
+	ErrorContext(ctx context.Context, msg string, args ...any)
 }
