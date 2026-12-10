@@ -6,6 +6,7 @@ import (
 
 	"go.opentelemetry.io/otel"
 	otelcodes "go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -13,6 +14,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/naastyurasova21/template/internal/grpc/interceptor"
@@ -301,5 +303,92 @@ func TestClientMetrics(t *testing.T) {
 		if results[int64(code)] != 1 {
 			t.Errorf("expected one recorded request for code %v", code)
 		}
+	}
+}
+
+func TestTracing_ExtractIncomingContext(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(
+		sdktrace.WithSpanProcessor(recorder),
+	)
+
+	previousProvider := otel.GetTracerProvider()
+	previousPropagator := otel.GetTextMapPropagator()
+
+	otel.SetTracerProvider(provider)
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+
+	t.Cleanup(func() {
+		otel.SetTracerProvider(previousProvider)
+		otel.SetTextMapPropagator(previousPropagator)
+		_ = provider.Shutdown(context.Background())
+	})
+
+	parentCtx, parentSpan := provider.Tracer("test-client").Start(
+		context.Background(),
+		"client.request",
+	)
+	defer parentSpan.End()
+
+	parent := parentSpan.SpanContext()
+
+	carrier := propagation.MapCarrier{}
+	otel.GetTextMapPropagator().Inject(parentCtx, carrier)
+
+	md := metadata.MD{}
+
+	for key, value := range carrier {
+		md.Set(key, value)
+	}
+
+	ctx := metadata.NewIncomingContext(context.Background(), md)
+
+	middleware := interceptor.Tracing()
+	info := &grpc.UnaryServerInfo{FullMethod: testMethod}
+
+	_, err := middleware(
+		ctx,
+		nil,
+		info,
+		func(ctx context.Context, _ any) (any, error) {
+			current := trace.SpanFromContext(ctx).SpanContext()
+
+			if current.TraceID() != parent.TraceID() {
+				t.Error("trace ID was not preserved")
+			}
+
+			if current.SpanID() == parent.SpanID() {
+				t.Error("server must create its own span")
+			}
+
+			return nil, nil
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	spans := recorder.Ended()
+
+	if len(spans) != 1 {
+		t.Fatalf("got %d finished spans, want 1", len(spans))
+	}
+
+	span := spans[0]
+
+	if span.SpanContext().TraceID() != parent.TraceID() {
+		t.Error("unexpected trace ID")
+	}
+
+	if span.Parent().SpanID() != parent.SpanID() {
+		t.Error("unexpected parent span ID")
+	}
+
+	if !span.Parent().IsRemote() {
+		t.Error("expected remote parent span")
+	}
+
+	if span.SpanKind() != trace.SpanKindServer {
+		t.Error("expected server span")
 	}
 }

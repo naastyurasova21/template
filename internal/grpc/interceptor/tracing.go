@@ -6,8 +6,10 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	otelcodes "go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -20,6 +22,18 @@ func Tracing() grpc.UnaryServerInterceptor {
 		info *grpc.UnaryServerInfo,
 		handler grpc.UnaryHandler,
 	) (any, error) {
+		carrier := propagation.MapCarrier{}
+
+		if md, ok := metadata.FromIncomingContext(ctx); ok {
+			for key, values := range md {
+				if len(values) > 0 {
+					carrier.Set(key, values[0])
+				}
+			}
+		}
+
+		ctx = otel.GetTextMapPropagator().Extract(ctx, carrier)
+
 		ctx, span := tracer.Start(
 			ctx,
 			info.FullMethod,
