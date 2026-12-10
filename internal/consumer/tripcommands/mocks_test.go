@@ -312,3 +312,39 @@ func (mr *MockMessageLoggerMockRecorder) InfoContext(ctx, msg any, args ...any) 
 	varargs := append([]any{ctx, msg}, args...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InfoContext", reflect.TypeOf((*MockMessageLogger)(nil).InfoContext), varargs...)
 }
+
+// MockCommandMetrics is a mock of CommandMetrics interface.
+type MockCommandMetrics struct {
+	ctrl     *gomock.Controller
+	recorder *MockCommandMetricsMockRecorder
+	isgomock struct{}
+}
+
+// MockCommandMetricsMockRecorder is the mock recorder for MockCommandMetrics.
+type MockCommandMetricsMockRecorder struct {
+	mock *MockCommandMetrics
+}
+
+// NewMockCommandMetrics creates a new mock instance.
+func NewMockCommandMetrics(ctrl *gomock.Controller) *MockCommandMetrics {
+	mock := &MockCommandMetrics{ctrl: ctrl}
+	mock.recorder = &MockCommandMetricsMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockCommandMetrics) EXPECT() *MockCommandMetricsMockRecorder {
+	return m.recorder
+}
+
+// IncCommandsConsumed mocks base method.
+func (m *MockCommandMetrics) IncCommandsConsumed(ctx context.Context, result string) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "IncCommandsConsumed", ctx, result)
+}
+
+// IncCommandsConsumed indicates an expected call of IncCommandsConsumed.
+func (mr *MockCommandMetricsMockRecorder) IncCommandsConsumed(ctx, result any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IncCommandsConsumed", reflect.TypeOf((*MockCommandMetrics)(nil).IncCommandsConsumed), ctx, result)
+}

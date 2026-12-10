@@ -8,6 +8,11 @@ import (
 	"time"
 
 	kafkago "github.com/segmentio/kafka-go"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	otelcodes "go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -23,6 +28,7 @@ type Consumer struct {
 	handler  MessageHandler
 	sem      chan struct{}
 	commitMu sync.Mutex
+	metrics  ConsumerMetrics
 }
 
 func NewConsumer(
@@ -38,6 +44,11 @@ func NewConsumer(
 		handler: handler,
 		sem:     make(chan struct{}, defaultConsumerParallelism),
 	}
+}
+
+func (c *Consumer) WithMetrics(metrics ConsumerMetrics) *Consumer {
+	c.metrics = metrics
+	return c
 }
 
 func (c *Consumer) Run(ctx context.Context) (runErr error) {
@@ -76,6 +87,27 @@ func (c *Consumer) Run(ctx context.Context) (runErr error) {
 
 			return fmt.Errorf("get consumer generation: %w", err)
 		}
+		var committer offsetCommitter = generation
+
+		if c.metrics != nil {
+			tracker := newLagTracker(
+				&kafkago.Client{
+					Addr:    kafkago.TCP(c.brokers...),
+					Timeout: consumerNetworkTimeout,
+				},
+				c.metrics,
+				generation.Assignments,
+			)
+
+			committer = &trackedCommitter{
+				committer: generation,
+				tracker:   tracker,
+			}
+
+			generation.Start(func(genCtx context.Context) {
+				tracker.run(genCtx)
+			})
+		}
 
 		for topic, assignments := range generation.Assignments {
 			for _, assignment := range assignments {
@@ -97,7 +129,7 @@ func (c *Consumer) Run(ctx context.Context) (runErr error) {
 					err := c.runPartition(
 						genCtx,
 						reader,
-						generation,
+						committer,
 						assignment.Offset,
 					)
 					if err != nil && genCtx.Err() == nil {
@@ -168,14 +200,41 @@ func (c *Consumer) processMessage(
 	committer offsetCommitter,
 	message kafkago.Message,
 ) error {
+	carrier := propagation.MapCarrier{}
+
+	for _, header := range message.Headers {
+		carrier.Set(header.Key, string(header.Value))
+	}
+
+	ctx = otel.GetTextMapPropagator().Extract(ctx, carrier)
+
 	processCtx, cancel := context.WithTimeout(
 		context.WithoutCancel(ctx),
 		messageProcessingTimeout,
 	)
 	defer cancel()
 
+	processCtx, span := otel.Tracer("trip-service").Start(
+		processCtx,
+		"kafka.consume",
+		trace.WithSpanKind(trace.SpanKindConsumer),
+	)
+	defer span.End()
+
+	span.SetAttributes(
+		attribute.String("messaging.system", "kafka"),
+		attribute.String("messaging.destination.name", message.Topic),
+		attribute.String("messaging.operation", "process"),
+		attribute.Int("messaging.kafka.partition", message.Partition),
+		attribute.Int64("messaging.kafka.offset", message.Offset),
+	)
+
 	if err := c.handler.HandleMessage(processCtx, message); err != nil {
-		return fmt.Errorf("handle message: %w", err)
+		err = fmt.Errorf("handle message: %w", err)
+		span.RecordError(err)
+		span.SetStatus(otelcodes.Error, err.Error())
+
+		return err
 	}
 
 	c.commitMu.Lock()
@@ -187,7 +246,11 @@ func (c *Consumer) processMessage(
 		},
 	})
 	if err != nil {
-		return fmt.Errorf("commit offset: %w", err)
+		err = fmt.Errorf("commit offset: %w", err)
+		span.RecordError(err)
+		span.SetStatus(otelcodes.Error, err.Error())
+
+		return err
 	}
 
 	return nil

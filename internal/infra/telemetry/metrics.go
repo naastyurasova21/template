@@ -18,6 +18,8 @@ type Metrics struct {
 	PositionRequestsDuration metric.Float64Histogram
 	MessagingPublishDuration metric.Float64Histogram
 	EventsPublished          metric.Int64Counter
+	CommandsConsumed         metric.Int64Counter
+	ConsumerLag              metric.Int64Gauge
 }
 
 func NewMetrics() (*Metrics, error) {
@@ -84,6 +86,21 @@ func NewMetrics() (*Metrics, error) {
 	if err != nil {
 		return nil, err
 	}
+	commandsConsumed, err := meter.Int64Counter(
+		"tripgo.commands.consumed",
+		metric.WithDescription("Number of consumed command processing results"),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	consumerLag, err := meter.Int64Gauge(
+		"tripgo.consumer.lag",
+		metric.WithDescription("Total consumer lag across assigned partitions"),
+	)
+	if err != nil {
+		return nil, err
+	}
 
 	return &Metrics{
 		TripsCreated:             created,
@@ -94,6 +111,8 @@ func NewMetrics() (*Metrics, error) {
 		PositionRequestsDuration: positionRequestsDuration,
 		MessagingPublishDuration: messagingPublishDuration,
 		EventsPublished:          eventsPublished,
+		CommandsConsumed:         commandsConsumed,
+		ConsumerLag:              consumerLag,
 	}, nil
 }
 
@@ -164,4 +183,22 @@ func (m *Metrics) IncEventsPublished(
 			attribute.String("result", result),
 		),
 	)
+}
+
+func (m *Metrics) IncCommandsConsumed(
+	ctx context.Context,
+	result string,
+) {
+	m.CommandsConsumed.Add(
+		ctx,
+		1,
+		metric.WithAttributes(attribute.String("result", result)),
+	)
+}
+
+func (m *Metrics) RecordConsumerLag(
+	ctx context.Context,
+	lag int64,
+) {
+	m.ConsumerLag.Record(ctx, lag)
 }

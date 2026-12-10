@@ -216,3 +216,78 @@ func (mr *MockMessageHandlerMockRecorder) HandleMessage(ctx, message any) *gomoc
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HandleMessage", reflect.TypeOf((*MockMessageHandler)(nil).HandleMessage), ctx, message)
 }
+
+// MockConsumerMetrics is a mock of ConsumerMetrics interface.
+type MockConsumerMetrics struct {
+	ctrl     *gomock.Controller
+	recorder *MockConsumerMetricsMockRecorder
+	isgomock struct{}
+}
+
+// MockConsumerMetricsMockRecorder is the mock recorder for MockConsumerMetrics.
+type MockConsumerMetricsMockRecorder struct {
+	mock *MockConsumerMetrics
+}
+
+// NewMockConsumerMetrics creates a new mock instance.
+func NewMockConsumerMetrics(ctrl *gomock.Controller) *MockConsumerMetrics {
+	mock := &MockConsumerMetrics{ctrl: ctrl}
+	mock.recorder = &MockConsumerMetricsMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockConsumerMetrics) EXPECT() *MockConsumerMetricsMockRecorder {
+	return m.recorder
+}
+
+// RecordConsumerLag mocks base method.
+func (m *MockConsumerMetrics) RecordConsumerLag(ctx context.Context, lag int64) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "RecordConsumerLag", ctx, lag)
+}
+
+// RecordConsumerLag indicates an expected call of RecordConsumerLag.
+func (mr *MockConsumerMetricsMockRecorder) RecordConsumerLag(ctx, lag any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecordConsumerLag", reflect.TypeOf((*MockConsumerMetrics)(nil).RecordConsumerLag), ctx, lag)
+}
+
+// MockoffsetClient is a mock of offsetClient interface.
+type MockoffsetClient struct {
+	ctrl     *gomock.Controller
+	recorder *MockoffsetClientMockRecorder
+	isgomock struct{}
+}
+
+// MockoffsetClientMockRecorder is the mock recorder for MockoffsetClient.
+type MockoffsetClientMockRecorder struct {
+	mock *MockoffsetClient
+}
+
+// NewMockoffsetClient creates a new mock instance.
+func NewMockoffsetClient(ctrl *gomock.Controller) *MockoffsetClient {
+	mock := &MockoffsetClient{ctrl: ctrl}
+	mock.recorder = &MockoffsetClientMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockoffsetClient) EXPECT() *MockoffsetClientMockRecorder {
+	return m.recorder
+}
+
+// ListOffsets mocks base method.
+func (m *MockoffsetClient) ListOffsets(ctx context.Context, req *kafka.ListOffsetsRequest) (*kafka.ListOffsetsResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListOffsets", ctx, req)
+	ret0, _ := ret[0].(*kafka.ListOffsetsResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListOffsets indicates an expected call of ListOffsets.
+func (mr *MockoffsetClientMockRecorder) ListOffsets(ctx, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListOffsets", reflect.TypeOf((*MockoffsetClient)(nil).ListOffsets), ctx, req)
+}

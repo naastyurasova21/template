@@ -40,3 +40,7 @@ type MessageLogger interface {
 	InfoContext(ctx context.Context, msg string, args ...any)
 	ErrorContext(ctx context.Context, msg string, args ...any)
 }
+
+type CommandMetrics interface {
+	IncCommandsConsumed(ctx context.Context, result string)
+}

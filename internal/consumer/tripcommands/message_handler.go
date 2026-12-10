@@ -13,6 +13,10 @@ const (
 	reasonInvalidCommand  = "invalid_command"
 	reasonProcessingError = "processing_error"
 
+	metricResultOK        = "ok"
+	metricResultDuplicate = "duplicate"
+	metricResultDLQ       = "dlq"
+
 	logTopic     = "topic"
 	logPartition = "partition"
 	logOffset    = "offset"
@@ -24,17 +28,20 @@ type MessageHandler struct {
 	handler CommandHandler
 	dlq     DeadLetterPublisher
 	logger  MessageLogger
+	metrics CommandMetrics
 }
 
 func NewMessageHandler(
 	handler CommandHandler,
 	dlq DeadLetterPublisher,
 	logger MessageLogger,
+	metrics CommandMetrics,
 ) *MessageHandler {
 	return &MessageHandler{
 		handler: handler,
 		dlq:     dlq,
 		logger:  logger,
+		metrics: metrics,
 	}
 }
 
@@ -51,6 +58,13 @@ func (h *MessageHandler) HandleMessage(
 	if err != nil {
 		return h.sendToDLQ(ctx, message, reasonProcessingError, err)
 	}
+
+	metricResult := metricResultOK
+	if result == ResultDuplicate {
+		metricResult = metricResultDuplicate
+	}
+
+	h.metrics.IncCommandsConsumed(ctx, metricResult)
 
 	h.logger.InfoContext(
 		ctx,
@@ -84,6 +98,8 @@ func (h *MessageHandler) sendToDLQ(
 
 		return fmt.Errorf("send command to dlq: %w", err)
 	}
+
+	h.metrics.IncCommandsConsumed(ctx, metricResultDLQ)
 
 	h.logger.ErrorContext(
 		ctx,

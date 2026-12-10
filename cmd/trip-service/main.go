@@ -37,6 +37,14 @@ func run() error {
 	logger := telemetry.NewLogger(cfg.LogLevel)
 	slog.SetDefault(logger)
 
+	var shutdownTimer *time.Timer
+
+	defer func() {
+		if shutdownTimer != nil {
+			shutdownTimer.Stop()
+		}
+	}()
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -69,6 +77,12 @@ func run() error {
 		}
 	}()
 
+	defer func() {
+		if err := c.KafkaDLQ.Close(); err != nil {
+			logger.Error("close kafka dlq publisher", "err", err)
+		}
+	}()
+
 	grpcListener, err := net.Listen("tcp", cfg.GRPCAddr)
 	if err != nil {
 		return fmt.Errorf("listen gRPC: %w", err)
@@ -77,11 +91,15 @@ func run() error {
 
 	scannerCtx, stopScanner := context.WithCancel(context.Background())
 	workersCtx, stopWorkers := context.WithCancel(context.Background())
+	consumerCtx, stopConsumer := context.WithCancel(context.Background())
+
 	defer stopScanner()
 	defer stopWorkers()
+	defer stopConsumer()
 
 	scannerDone := make(chan struct{})
 	workersDone := make(chan struct{})
+	consumerDone := make(chan error, 1)
 
 	go func() {
 		defer close(scannerDone)
@@ -99,6 +117,28 @@ func run() error {
 
 	srvErr := make(chan error, 2)
 
+	go func() {
+		logger.InfoContext(
+			consumerCtx,
+			"kafka consumer started",
+			"topic", cfg.TripCommandsTopic,
+			"group_id", cfg.ConsumerGroup,
+		)
+
+		err := runConsumer(
+			consumerCtx,
+			c.KafkaConsumer.Run,
+			logger,
+			consumerRetryInterval,
+		)
+
+		logger.InfoContext(
+			consumerCtx,
+			"kafka consumer stopped",
+		)
+
+		consumerDone <- err
+	}()
 	go func() {
 		logger.Info("http server starting", "addr", c.Server.Addr)
 
@@ -132,7 +172,13 @@ func run() error {
 	)
 	defer cancel()
 
+	shutdownTimer = time.AfterFunc(cfg.ShutdownTimeout, func() {
+		logger.Error("graceful shutdown timeout exceeded")
+		os.Exit(1)
+	})
+
 	c.GRPCHealth.Shutdown()
+	stopConsumer()
 
 	grpcDone := make(chan error, 1)
 
@@ -159,9 +205,25 @@ func run() error {
 		workersDone,
 	)
 
-	if httpErr == nil && grpcErr == nil && positionsErr == nil {
+	consumerErr := <-consumerDone
+	if consumerErr != nil {
+		consumerErr = fmt.Errorf(
+			"shutdown kafka consumer: %w",
+			consumerErr,
+		)
+	}
+
+	if httpErr == nil && grpcErr == nil &&
+		positionsErr == nil && consumerErr == nil &&
+		serveErr == nil {
 		logger.Info("servers stopped")
 	}
 
-	return errors.Join(serveErr, httpErr, grpcErr, positionsErr)
+	return errors.Join(
+		serveErr,
+		httpErr,
+		grpcErr,
+		positionsErr,
+		consumerErr,
+	)
 }

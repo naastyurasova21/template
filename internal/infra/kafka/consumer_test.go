@@ -7,6 +7,10 @@ import (
 	"time"
 
 	kafkago "github.com/segmentio/kafka-go"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/mock/gomock"
 )
 
@@ -373,5 +377,86 @@ func TestConsumer_RunPartition_ParallelismLimit(t *testing.T) {
 
 	if len(consumer.sem) != defaultConsumerParallelism {
 		t.Error("semaphore capacity was unexpectedly changed")
+	}
+}
+
+func TestConsumer_TracePropagation(t *testing.T) {
+	provider := sdktrace.NewTracerProvider()
+
+	previousProvider := otel.GetTracerProvider()
+	previousPropagator := otel.GetTextMapPropagator()
+
+	otel.SetTracerProvider(provider)
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+
+	t.Cleanup(func() {
+		otel.SetTracerProvider(previousProvider)
+		otel.SetTextMapPropagator(previousPropagator)
+		_ = provider.Shutdown(context.Background())
+	})
+
+	ctx, span := provider.Tracer("test").Start(
+		context.Background(),
+		"parent",
+	)
+	defer span.End()
+
+	carrier := propagation.MapCarrier{}
+	otel.GetTextMapPropagator().Inject(ctx, carrier)
+
+	message := newConsumerMessage(10)
+
+	for key, value := range carrier {
+		message.Headers = append(message.Headers, kafkago.Header{
+			Key:   key,
+			Value: []byte(value),
+		})
+	}
+
+	ctrl := gomock.NewController(t)
+
+	handler := NewMockMessageHandler(ctrl)
+	committer := NewMockoffsetCommitter(ctrl)
+
+	consumer := NewConsumer(
+		nil,
+		testCommandsTopic,
+		"trip-service",
+		handler,
+	)
+
+	gomock.InOrder(
+		handler.EXPECT().
+			HandleMessage(gomock.Any(), message).
+			DoAndReturn(func(ctx context.Context, _ kafkago.Message) error {
+				current := trace.SpanContextFromContext(ctx)
+				parent := span.SpanContext()
+
+				if !current.IsValid() {
+					t.Fatal("expected valid span context")
+				}
+
+				if current.TraceID() != parent.TraceID() {
+					t.Error("unexpected trace ID")
+				}
+
+				if current.SpanID() == parent.SpanID() {
+					t.Error("expected child consumer span")
+				}
+
+				return nil
+			}),
+		committer.EXPECT().
+			CommitOffsets(expectedOffsets(message)).
+			Return(nil),
+	)
+
+	err := consumer.processMessage(
+		context.Background(),
+		committer,
+		message,
+	)
+	if err != nil {
+		t.Fatal(err)
 	}
 }

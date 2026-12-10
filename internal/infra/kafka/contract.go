@@ -26,3 +26,14 @@ type offsetCommitter interface {
 type MessageHandler interface {
 	HandleMessage(ctx context.Context, message kafkago.Message) error
 }
+
+type ConsumerMetrics interface {
+	RecordConsumerLag(ctx context.Context, lag int64)
+}
+
+type offsetClient interface {
+	ListOffsets(
+		ctx context.Context,
+		req *kafkago.ListOffsetsRequest,
+	) (*kafkago.ListOffsetsResponse, error)
+}

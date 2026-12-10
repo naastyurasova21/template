@@ -16,6 +16,13 @@ const (
 	messageTopic          = "trip.commands.v1"
 	invalidCommandReason  = "invalid_command"
 	processingErrorReason = "processing_error"
+
+	testMetricOK        = "ok"
+	testMetricDuplicate = "duplicate"
+	testMetricDLQ       = "dlq"
+
+	testLogSentToDLQ    = "command sent to dlq"
+	testProcessingError = "processing failed"
 )
 
 func newKafkaMessage(t *testing.T) kafkago.Message {
@@ -38,37 +45,54 @@ func newKafkaMessage(t *testing.T) kafkago.Message {
 }
 
 func TestMessageHandler_Success(t *testing.T) {
-	results := []tripcommands.Result{
-		tripcommands.ResultCreated,
-		tripcommands.ResultDuplicate,
+	tests := []struct {
+		result       tripcommands.Result
+		metricResult string
+	}{
+		{
+			result:       tripcommands.ResultCreated,
+			metricResult: testMetricOK,
+		},
+		{
+			result:       tripcommands.ResultDuplicate,
+			metricResult: testMetricDuplicate,
+		},
 	}
 
-	for _, result := range results {
-		t.Run(string(result), func(t *testing.T) {
+	for _, tt := range tests {
+		t.Run(string(tt.result), func(t *testing.T) {
 			ctrl := gomock.NewController(t)
 
 			handler := NewMockCommandHandler(ctrl)
 			dlq := NewMockDeadLetterPublisher(ctrl)
 			logger := NewMockMessageLogger(ctrl)
+			metrics := NewMockCommandMetrics(ctrl)
 
 			messageHandler := tripcommands.NewMessageHandler(
 				handler,
 				dlq,
 				logger,
+				metrics,
 			)
 
 			message := newKafkaMessage(t)
 
-			handler.EXPECT().
-				Handle(gomock.Any(), gomock.Any()).
-				Return(result, nil)
-
-			logger.EXPECT().
-				InfoContext(
-					gomock.Any(),
-					"trip command processed",
-					gomock.Any(),
-				)
+			gomock.InOrder(
+				handler.EXPECT().
+					Handle(gomock.Any(), gomock.Any()).
+					Return(tt.result, nil),
+				metrics.EXPECT().
+					IncCommandsConsumed(
+						gomock.Any(),
+						tt.metricResult,
+					),
+				logger.EXPECT().
+					InfoContext(
+						gomock.Any(),
+						"trip command processed",
+						gomock.Any(),
+					),
+			)
 
 			err := messageHandler.HandleMessage(
 				context.Background(),
@@ -87,11 +111,13 @@ func TestMessageHandler_InvalidCommand(t *testing.T) {
 	handler := NewMockCommandHandler(ctrl)
 	dlq := NewMockDeadLetterPublisher(ctrl)
 	logger := NewMockMessageLogger(ctrl)
+	metrics := NewMockCommandMetrics(ctrl)
 
 	messageHandler := tripcommands.NewMessageHandler(
 		handler,
 		dlq,
 		logger,
+		metrics,
 	)
 
 	message := kafkago.Message{
@@ -110,10 +136,12 @@ func TestMessageHandler_InvalidCommand(t *testing.T) {
 				gomock.Any(),
 			).
 			Return(nil),
+		metrics.EXPECT().
+			IncCommandsConsumed(gomock.Any(), testMetricDLQ),
 		logger.EXPECT().
 			ErrorContext(
 				gomock.Any(),
-				"command sent to dlq",
+				testLogSentToDLQ,
 				gomock.Any(),
 			),
 	)
@@ -133,15 +161,17 @@ func TestMessageHandler_ProcessingError(t *testing.T) {
 	handler := NewMockCommandHandler(ctrl)
 	dlq := NewMockDeadLetterPublisher(ctrl)
 	logger := NewMockMessageLogger(ctrl)
+	metrics := NewMockCommandMetrics(ctrl)
 
 	messageHandler := tripcommands.NewMessageHandler(
 		handler,
 		dlq,
 		logger,
+		metrics,
 	)
 
 	message := newKafkaMessage(t)
-	expectedErr := errors.New("processing failed")
+	expectedErr := errors.New(testProcessingError)
 
 	gomock.InOrder(
 		handler.EXPECT().
@@ -155,10 +185,12 @@ func TestMessageHandler_ProcessingError(t *testing.T) {
 				expectedErr,
 			).
 			Return(nil),
+		metrics.EXPECT().
+			IncCommandsConsumed(gomock.Any(), testMetricDLQ),
 		logger.EXPECT().
 			ErrorContext(
 				gomock.Any(),
-				"command sent to dlq",
+				testLogSentToDLQ,
 				gomock.Any(),
 			),
 	)
@@ -178,15 +210,17 @@ func TestMessageHandler_DLQError(t *testing.T) {
 	handler := NewMockCommandHandler(ctrl)
 	dlq := NewMockDeadLetterPublisher(ctrl)
 	logger := NewMockMessageLogger(ctrl)
+	metrics := NewMockCommandMetrics(ctrl)
 
 	messageHandler := tripcommands.NewMessageHandler(
 		handler,
 		dlq,
 		logger,
+		metrics,
 	)
 
 	message := newKafkaMessage(t)
-	processingErr := errors.New("processing failed")
+	processingErr := errors.New(testProcessingError)
 	publishErr := errors.New("dlq unavailable")
 
 	gomock.InOrder(

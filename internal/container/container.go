@@ -16,6 +16,7 @@ import (
 
 	"github.com/naastyurasova21/template/api"
 	"github.com/naastyurasova21/template/internal/config"
+	"github.com/naastyurasova21/template/internal/consumer/tripcommands"
 	"github.com/naastyurasova21/template/internal/db"
 	"github.com/naastyurasova21/template/internal/gateway/push"
 	tripv1 "github.com/naastyurasova21/template/internal/generated/trip/v1"
@@ -38,6 +39,7 @@ import (
 	"github.com/naastyurasova21/template/internal/infra/telemetry"
 	"github.com/naastyurasova21/template/internal/model"
 	"github.com/naastyurasova21/template/internal/processor"
+	"github.com/naastyurasova21/template/internal/repository/inbox"
 	"github.com/naastyurasova21/template/internal/repository/trip"
 	usecasecreate "github.com/naastyurasova21/template/internal/usecase/trip/create"
 	usecasefinish "github.com/naastyurasova21/template/internal/usecase/trip/finish"
@@ -56,6 +58,8 @@ type Container struct {
 	Pool            *pgxpool.Pool
 	PushClient      *push.GRPCClient
 	KafkaProducer   *kafka.Producer
+	KafkaConsumer   *kafka.Consumer
+	KafkaDLQ        *kafka.DLQPublisher
 	PositionQueue   *queue.Queue
 	PositionScanner *scanner.Scanner
 	PositionWorkers *positionspool.Pool
@@ -81,6 +85,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 	txManager := transaction.New(pool)
 
 	tripRepo := trip.New(pool, cfg.DatabaseQueryTimeout)
+	inboxRepo := inbox.New(pool, cfg.DatabaseQueryTimeout)
 	positionQueue := queue.New(cfg.PositionQueueSize)
 	pushClient, err := push.NewGRPC(cfg.PushGRPCAddr, cfg.PushRequestTimeout)
 	if err != nil {
@@ -116,6 +121,21 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 		appMetrics,
 		cfg.TripEventsTopic,
 	)
+	kafkaDLQ, err := kafka.NewDLQPublisher(
+		cfg.BrokerBrokers,
+		cfg.TripCommandsDLQTopic,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("init kafka dlq publisher: %w", err)
+	}
+
+	defer func() {
+		if !initialized {
+			if err := kafkaDLQ.Close(); err != nil {
+				logger.Error("close kafka dlq publisher", "err", err)
+			}
+		}
+	}()
 
 	positionProcessor, err := processor.New(
 		tripRepo,
@@ -171,6 +191,26 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 	)
 
 	createUC := usecasecreate.New(tripRepo, txManager, appMetrics, logger)
+	commandHandler := tripcommands.New(
+		inboxRepo,
+		txManager,
+		createUC,
+	)
+
+	messageHandler := tripcommands.NewMessageHandler(
+		commandHandler,
+		kafkaDLQ,
+		logger,
+		appMetrics,
+	)
+
+	kafkaConsumer := kafka.NewConsumer(
+		cfg.BrokerBrokers,
+		cfg.TripCommandsTopic,
+		cfg.ConsumerGroup,
+		messageHandler,
+	).WithMetrics(appMetrics)
+
 	getUC := usecaseget.New(tripRepo)
 	finishUC := usecasefinish.New(
 		tripRepo,
@@ -271,6 +311,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Containe
 		Pool:            pool,
 		PushClient:      pushClient,
 		KafkaProducer:   kafkaProducer,
+		KafkaConsumer:   kafkaConsumer,
+		KafkaDLQ:        kafkaDLQ,
 		PositionQueue:   positionQueue,
 		PositionScanner: positionScanner,
 		PositionWorkers: positionWorkers,
