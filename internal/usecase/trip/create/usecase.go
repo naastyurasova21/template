@@ -32,21 +32,13 @@ type Input struct {
 }
 
 func (u *Usecase) Execute(ctx context.Context, in Input) (*model.Trip, error) {
-	now := time.Now().UTC()
-
-	domainTrip, err := trip.New(
-		in.UserID, in.DriverID,
-		in.StartLat, in.StartLon, in.EndLat, in.EndLon,
-		in.Price,
-		now,
-	)
+	m, err := buildTrip(in)
 	if err != nil {
 		return nil, err
 	}
 
-	m := domainToModel(domainTrip)
-
 	var saved *model.Trip
+
 	err = u.tx.Do(ctx, func(ctx context.Context) error {
 		var saveErr error
 		saved, saveErr = u.repo.Save(ctx, m)
@@ -56,9 +48,41 @@ func (u *Usecase) Execute(ctx context.Context, in Input) (*model.Trip, error) {
 		return nil, err
 	}
 
-	u.metrics.IncCreated(ctx)
-	u.logger.InfoContext(ctx, "trip created", "trip_id", saved.ID.String())
+	u.RecordCreated(ctx, saved.ID)
+
 	return saved, nil
+}
+
+func (u *Usecase) CreateInTransaction(ctx context.Context, in Input) (*model.Trip, error) {
+	m, err := buildTrip(in)
+	if err != nil {
+		return nil, err
+	}
+
+	return u.repo.Save(ctx, m)
+}
+
+func (u *Usecase) RecordCreated(ctx context.Context, tripID uuid.UUID) {
+	u.metrics.IncCreated(ctx)
+	u.logger.InfoContext(ctx, "trip created", "trip_id", tripID.String())
+}
+
+func buildTrip(in Input) (model.Trip, error) {
+	domainTrip, err := trip.New(
+		in.UserID,
+		in.DriverID,
+		in.StartLat,
+		in.StartLon,
+		in.EndLat,
+		in.EndLon,
+		in.Price,
+		time.Now().UTC(),
+	)
+	if err != nil {
+		return model.Trip{}, err
+	}
+
+	return domainToModel(domainTrip), nil
 }
 
 func domainToModel(t *trip.Trip) model.Trip {
